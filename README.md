@@ -100,15 +100,16 @@ working document, not marketing.
 
 ## Before publishing as an npm package
 
-- **Package name and scope**: currently `@local/dsh-bpm`, which cannot be
-  published. Pick an available `dsh-bpm` or `@<scope>/dsh-bpm`, then update
-  `name`, re-run `plugin_manager install_bundle`, and verify the profile link
-  still resolves.
+- **Package name**: `dsh-bpm`, unscoped. Checked free on the npm registry on
+  2026-12-08 (`https://registry.npmjs.org/dsh-bpm` returned 404), so no scope is
+  needed. If that changes, fall back to a scope.
 - **LICENSE**: not yet chosen. The bundled ogg decoder is MIT; a licence must be
   picked for this package itself.
-- **`repository` / `homepage` / `bugs`** fields once the git remote exists.
 - **Publishing route**: use npm trusted publishing (GitHub Actions OIDC) rather
   than a long-lived token — the workflow needs `contents: read` at top level and
   `id-token: write` on the publish job only.
 - **`files`** already excludes development scripts; re-check the packed file list
   with `npm pack --dry-run` before the first release.
+- **Renaming an installed package requires a reinstall**: the profile records the
+  dependency by package name, so changing `name` means removing and installing
+  the bundle again, then restarting.
