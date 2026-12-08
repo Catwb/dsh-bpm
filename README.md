@@ -98,16 +98,54 @@ npm run check-schema
 `DESIGN.md` records what was measured, what was rejected, and why. It is a
 working document, not marketing.
 
-## Before publishing as an npm package
+## Releasing
+
+The **first** release has to be published by hand: npm creates a package on its
+first publish, and trusted publishing can only be configured for a package that
+already exists. After that, every release goes through CI with no credentials.
+
+**1. First release, from a local checkout**
+
+```bash
+npm whoami                       # confirm you are logged in as the owner
+npm login                        # if not
+npm publish                      # creates the package; no --provenance here
+```
+
+> **Watch the registry.** This machine's npm is configured with
+> `registry=https://registry.npmmirror.com`, a read-only mirror that rejects
+> publishes. `publishConfig` in `package.json` pins publishing to
+> `registry.npmjs.org`, so a plain `npm publish` goes to the right place — check
+> with `npm publish --dry-run` (it prints `Publishing to …`) if unsure.
+
+**2. After the package exists**, on npmjs.com → `dsh-bpm` → Settings → Trusted
+Publisher, add:
+
+- Repository: `Catwb/dsh-bpm`
+- Workflow filename: `publish.yml`
+
+**3. Every release after that**
+
+```bash
+npm version patch        # or minor / major, see the version rules below
+git push --follow-tags   # the v* tag triggers .github/workflows/publish.yml
+```
+
+The workflow publishes with `--provenance` through OIDC. No token is stored in
+the repository.
+
+**Version rules** (from the project ledger): migration of stored data → minor or
+major; tool parameters or config keys added/renamed/removed → minor; any
+user-visible behaviour change → minor; bug fix, wording, styling → patch;
+1.0.0 only once the tool parameters and report format are frozen.
+
+## Before the first release
 
 - **Package name**: `dsh-bpm`, unscoped. Checked free on the npm registry on
-  2026-12-08 (`https://registry.npmjs.org/dsh-bpm` returned 404), so no scope is
-  needed. If that changes, fall back to a scope.
+  2026-12-08 (`https://registry.npmjs.org/dsh-bpm` returned 404).
+- **`private` must stay removed** — it is gone from `package.json`; putting it
+  back makes `npm publish` refuse with an error.
 - **Licence**: MIT (see `LICENSE`). The bundled ogg decoder is also MIT.
-- **Publishing route**: `.github/workflows/publish.yml` publishes from a `v*` tag
-  through npm trusted publishing (OIDC). There is no token in the repository.
-  Configure the trusted publisher on npmjs.com for this repository and that
-  workflow file, then `git tag v0.1.0 && git push origin v0.1.0`.
 - **`files`** already excludes development scripts; re-check the packed file list
   with `npm pack --dry-run` before the first release.
 - **Renaming an installed package requires a reinstall**: the profile records the

@@ -1,7 +1,6 @@
 {
   "name": "dsh-bpm",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "Tempo inspector for DeepSeek Harness: measures BPM, detects tempo changes, and renders a standalone HTML report",
   "keywords": [
@@ -44,6 +43,10 @@
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
   },
   "scripts": {
     "smoke": "node tools/smoke.mjs",
