@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "BPM inspector",
+    "description": "Measures the tempo of an audio file, decides whether the tempo actually changes and where, and renders a standalone HTML report. It reads decoded audio only; an ADOFAI chart is used solely to cross-check a finished answer.",
+    "detail": "docs/DETAIL.md"
+  }
+}

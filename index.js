@@ -1,0 +1,549 @@
+/**
+ * Host half of the BPM inspector.
+ *
+ * One operation, one implementation (DESIGN.md §5.1): `runAnalysis()` below does
+ * the work, the `bpm_analyze` tool calls it, and `lib/analyze.js` holds the only
+ * analysis path. There is no Client half on purpose — the requested result is a
+ * BPM report plus a rendered HTML file, not an in-app panel, so no slot, theme
+ * token, or lazy-factory constraint applies.
+ *
+ * The plugin never writes anything except the HTML report the caller asked for.
+ * It reads an audio file, measures it, and reports. Charts are read only to
+ * check a finished answer (DESIGN.md §5.4).
+ */
+
+import fs from 'node:fs'
+import path from 'node:path'
+import { analyzeTrack, DEFAULT_OPTIONS, resolveInputPath } from './lib/analyze.js'
+import { renderReport } from './lib/report.js'
+import { readChart, describeRelation, compareWithChart } from './lib/chart.js'
+import { SUPPORTED_LABEL } from './lib/decode.js'
+
+/** Loader row name. */
+export const name = 'dsh-bpm'
+
+/** The tool registry is the only hard dependency; without it there is no feature. */
+export const inject = ['tools']
+
+/** Read the row config defensively: no schema package, no surprises. */
+function normalizeConfig(config) {
+  const source = config !== null && typeof config === 'object' ? config : {}
+  const number = (key, fallback, min, max) => {
+    const value = source[key]
+    if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
+    if (value < min || value > max) return fallback
+    return value
+  }
+  return {
+    windowSec: number('windowSec', DEFAULT_OPTIONS.windowSec, 2, 120),
+    stepSec: number('stepSec', DEFAULT_OPTIONS.stepSec, 0.25, 30),
+    tolerance: number('tolerance', DEFAULT_OPTIONS.tolerance, 0.001, 0.2),
+    maxSeconds: number('maxSeconds', DEFAULT_OPTIONS.maxSeconds, 10, 21600),
+    phase: source.phase !== false,
+  }
+}
+
+/**
+ * Drop null/undefined fields and normalise values JSON cannot round-trip.
+ *
+ * Two hazards live here, both found the hard way:
+ *
+ * 1. `-0`. `Math.round(-0.2)` is `-0`, and `JSON.stringify(-0)` is `"0"`, so a
+ *    lossless-JSON check (Object.is after a round trip) rejects the ENTIRE tool
+ *    result. A track whose median onset deviation rounded to `-0` made every
+ *    call to this tool fail with `value is not lossless JSON`.
+ * 2. Non-finite numbers. `NaN` and `Infinity` become `null` through JSON, which
+ *    is also a lossy round trip.
+ *
+ * Both are normalised at this single exit point rather than at each source.
+ */
+function compact(value) {
+  if (Array.isArray(value)) return value.map(compact)
+  if (value !== null && typeof value === 'object') {
+    const out = {}
+    for (const key of Object.keys(value)) {
+      const child = value[key]
+      if (child === null || child === undefined) continue
+      out[key] = compact(child)
+    }
+    return out
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return null
+    if (Object.is(value, -0)) return 0
+  }
+  return value
+}
+
+/**
+ * The exact object `bpm_analyze` returns.
+ *
+ * Exported so `tools/smoke.mjs` can run the same construction through a
+ * lossless-JSON check — the `-0` defect only appeared through the real tool
+ * channel, and a ground check that skips this step would have missed it again.
+ */
+export function buildToolResult(analysis, chartCheck, report) {
+  return compact({
+    ok: true,
+    file: analysis.file,
+    audio: analysis.audio,
+    settings: analysis.settings,
+    tempo: analysis.tempo,
+    candidates: analysis.candidates,
+    phase: analysis.phase,
+    chartReady: analysis.chartReady,
+    confidence: analysis.confidence,
+    chartCheck,
+    timings: analysis.timings,
+    report: report.path === null ? {} : { path: report.path, bytes: report.bytes },
+    reportError: report.error,
+  })
+}
+
+/** Seconds as m:ss. */
+function clock(seconds) {
+  const total = Number(seconds)
+  if (!Number.isFinite(total) || total < 0) return '—'
+  const minutes = Math.floor(total / 60)
+  const rest = Math.round(total - minutes * 60)
+  return minutes + ':' + String(rest).padStart(2, '0')
+}
+
+/**
+ * Turn one analysis result into the text a caller reads.
+ *
+ * Exported so `tools/smoke.mjs` can print exactly what the tool would return
+ * without starting a session — the prose is part of the deliverable, and it
+ * should be reviewable on the ground rather than only through a live agent.
+ *
+ * @param {object} analysis - the value from `analyzeTrack()`, or the tool result.
+ * @param {string|null} reportPath
+ * @param {object|null} chartCheck
+ * @param {string|null} reportError
+ */
+export function buildReportText(analysis, reportPath, chartCheck, reportError) {
+  const lines = []
+  const tempo = analysis.tempo
+  const verdict =
+    tempo.verdict === 'constant' ? '同速'
+      : tempo.verdict === 'harmonic-variant' ? '同速（有拍感变体）'
+        : tempo.verdict === 'changes' ? '变速'
+          : '存疑'
+
+  lines.push('## ' + analysis.file.name)
+
+  // One headline with the numbers a chart is built from, then one line of
+  // judgement. Everything else on the page supports those two.
+  const ready = analysis.chartReady
+  const formatBpm = (suggestion, fallback) =>
+    suggestion !== null && suggestion !== undefined && suggestion.value !== undefined ? suggestion.value : fallback
+
+  let headlineBpm = '—'
+  if (ready !== null && ready !== undefined) {
+    if (ready.mode === 'single-tempo') {
+      headlineBpm = formatBpm(ready.suggestion, ready.bpm)
+    } else {
+      // Variable tempo has no "best aligned layer" to pick, so the headline uses
+      // the doubled reading — the value the music is actually played at (a track
+      // that reads 80 folded is a 160 track, not an 80 track).
+      const bpms = (Array.isArray(ready.segments) ? ready.segments : [])
+        .map((segment) => formatBpm(segment.suggestionDoubled, segment.doubledBpm))
+      headlineBpm = bpms.length === 0 ? '—' : bpms[0] + ' → ' + bpms[bpms.length - 1]
+    }
+  }
+  const offsetText = ready !== null && ready !== undefined && ready.offsetMs !== null && ready.offsetMs !== undefined
+    ? ready.offsetMs + ' ms'
+    : '—'
+  const firstSoundText = ready !== null && ready !== undefined
+    && ready.firstSoundMs !== null && ready.firstSoundMs !== undefined
+    ? ready.firstSoundMs + ' ms'
+    : '—'
+  lines.push('**' + headlineBpm + '** · offset **' + offsetText + '** · 第一个音 ' + firstSoundText)
+
+  const judgement = ['判定：' + verdict]
+  if (analysis.confidence !== undefined && analysis.confidence !== null) {
+    const level = analysis.confidence.level === 'high' ? '高'
+      : analysis.confidence.level === 'medium' ? '中' : '低'
+    judgement.push('置信度 **' + level + '**')
+  }
+  const phaseInfo = analysis.phase
+  const hitAll = phaseInfo !== null && phaseInfo !== undefined && phaseInfo.hitQuality !== undefined
+    ? phaseInfo.hitQuality.allBands
+    : null
+  if (hitAll !== null && hitAll !== undefined && hitAll.p85Ms !== null) judgement.push('p85 ' + hitAll.p85Ms + ' ms')
+  judgement.push(clock(analysis.audio.durationSec) + ' / ' + analysis.file.format)
+  if (analysis.audio.truncated) judgement.push('只分析了前 ' + clock(analysis.audio.analyzedSec))
+  lines.push(judgement.join(' · '))
+
+  // The layer table is the one place a chart author chooses a grid, so it stays —
+  // but only when there is an actual choice to make.
+  if (ready !== null && ready !== undefined && ready.mode === 'single-tempo') {
+    const options = Array.isArray(ready.tempoOptions) ? ready.tempoOptions : []
+    if (options.length > 1) {
+      lines.push('')
+      lines.push('| BPM | 关系 | offset | 首个音偏差 | 对齐 |')
+      lines.push('|---|---|---|---|---|')
+      for (const option of options) {
+        const isRecommended = Math.abs(option.bpm - ready.bpm) < 0.01
+        const offsetCell = option.offsetMs === null || option.offsetMs === undefined ? '—' : option.offsetMs
+        const onsetCell = option.onsetDeviationMs === null || option.onsetDeviationMs === undefined
+          ? '—'
+          : option.onsetDeviationMs
+        const alignCell = option.alignmentRatio === null || option.alignmentRatio === undefined
+          ? '—'
+          : option.alignmentRatio
+        lines.push('| ' + (isRecommended ? '**' + option.bpm + '**' : option.bpm)
+          + ' | ' + (option.relation === 'main' ? '主读数' : option.relation)
+          + ' | ' + offsetCell + ' | ' + onsetCell + ' | ' + alignCell + ' |')
+      }
+      lines.push('')
+      lines.push('每行的 offset 只配该行的 BPM；粗体是推荐层（拍点对齐最好）。')
+    }
+  }
+
+  // A steady track does not need a six-row table whose every row carries the same
+  // number: that is noise shaped like evidence. It collapses to one line.
+  if (ready !== null && ready !== undefined && ready.mode === 'multi-tempo') {
+    const variableSegments = Array.isArray(ready.segments) ? ready.segments : []
+    if (variableSegments.length > 0) {
+      // Collapse runs of equal tempo. A sliding window splits one steady stretch
+      // into several segments; listing each one buries the only thing that
+      // matters here — where the tempo actually changed.
+      const changes = []
+      for (const segment of variableSegments) {
+        const value = formatBpm(segment.suggestionDoubled, segment.doubledBpm)
+        const last = changes[changes.length - 1]
+        if (last !== undefined && String(last.value) === String(value)) continue
+        changes.push({ startSec: segment.startSec, value })
+      }
+      lines.push('')
+      lines.push('| 从这一刻起 | BPM |')
+      lines.push('|---|---|')
+      for (const change of changes) {
+        lines.push('| ' + clock(change.startSec) + ' | **' + change.value + '** |')
+      }
+      lines.push('')
+      lines.push('变速点就是谱面里插变速事件的位置。')
+    }
+  } else if (tempo.segments.length > 0) {
+    // Express the segment values on the RECOMMENDED reading, not the folded one,
+    // or the summary contradicts the headline: "175" above and "87.6" below.
+    const scale = ready !== null && ready !== undefined && ready.mode === 'single-tempo'
+      && tempo.mainBpm > 0 ? ready.bpm / tempo.mainBpm : 1
+    const readings = tempo.segments.map((segment) => Math.round(segment.equivalentBpm * scale * 100) / 100)
+    const lowest = Math.min(...readings)
+    const highest = Math.max(...readings)
+    const triplets = tempo.segments.filter((segment) => segment.label === 'triplet').length
+    const otherCount = tempo.segments.filter((segment) => segment.label === 'other').length
+    let summary = '分段 ' + tempo.segments.length + ' 段'
+    if (highest - lowest < 1 && otherCount === 0) {
+      summary += '，全曲一致在 ' + Math.round(highest * 10) / 10
+      if (triplets > 0) summary += '（含 ' + triplets + ' 段三连音拍感）'
+    } else {
+      summary += '：' + tempo.segments
+        .map((segment, index) => clock(segment.startSec) + ' 起 ' + readings[index]).join(' · ')
+    }
+    lines.push('')
+    lines.push(summary)
+  }
+
+  if (chartCheck !== null && chartCheck !== undefined) {
+    lines.push('')
+    let checkLine = '事后核对（可选）：谱面 ' + (chartCheck.bpm === null ? '未读到' : chartCheck.bpm) + ' BPM'
+      + ' / offset ' + (chartCheck.offsetMs === null ? '未读到' : chartCheck.offsetMs + ' ms')
+    if (chartCheck.phase !== undefined && chartCheck.phase.deltaMs !== undefined) {
+      checkLine += ' · 相位差 **' + chartCheck.phase.deltaMs + ' ms**'
+    }
+    lines.push(checkLine)
+    if (chartCheck.relation !== null && chartCheck.relation !== undefined
+      && chartCheck.relation.kind !== 'same' && chartCheck.relation.kind !== 'octave') {
+      lines.push('读数关系：' + chartCheck.relation.text)
+    }
+    if (chartCheck.phaseSkipped !== undefined) lines.push('相位未核对：' + chartCheck.phaseSkipped)
+  }
+
+  lines.push('')
+  if (reportPath !== null) lines.push('HTML 报告：`' + reportPath + '`')
+  else lines.push('HTML 报告没有写成：' + (reportError === null ? '未知原因' : reportError))
+
+  return lines.join('\n')
+}
+
+/**
+ * One analysis run: measure, render, optionally check a chart.
+ *
+ * @param {object} input - `{ path, out, chart, windowSec, stepSec, tolerance, maxSeconds, phase }`.
+ * @param {{cwd?: string}} context
+ */
+async function runAnalysis(input, context) {
+  const baseDir = typeof context.cwd === 'string' && context.cwd !== '' ? context.cwd : process.cwd()
+  const audioPath = resolveInputPath(input.path, baseDir)
+
+  const analysis = await analyzeTrack(
+    { path: audioPath },
+    {
+      windowSec: input.windowSec,
+      stepSec: input.stepSec,
+      tolerance: input.tolerance,
+      maxSeconds: input.maxSeconds,
+      phase: input.phase,
+    },
+  )
+
+  // ---- chart check (verification only) ----------------------------------
+  let chartCheck = null
+  if (typeof input.chart === 'string' && input.chart.trim() !== '') {
+    const chartPath = resolveInputPath(input.chart, baseDir)
+    try {
+      const chart = readChart(chartPath)
+      // Compare against the RECOMMENDED reading, not the folded median. Clockhands
+      // recommends 135 and its chart says 135 — reporting a 3:2 relation there
+      // describes a number the report does not actually suggest.
+      const suggested = analysis.chartReady !== null && analysis.chartReady !== undefined
+        && typeof analysis.chartReady.bpm === 'number'
+        ? analysis.chartReady.bpm
+        : analysis.tempo.mainBpm
+      const relation = chart.bpm === null ? null : describeRelation(suggested, chart.bpm)
+      // The comparison lives in chart.js so this tool and tools/smoke.mjs cannot
+      // drift into disagreeing answers.
+      chartCheck = compareWithChart(analysis, chart, relation)
+    } catch (error) {
+      chartCheck = { path: chartPath, error: String(error && error.message !== undefined ? error.message : error) }
+    }
+  }
+
+  // ---- HTML report ------------------------------------------------------
+  let reportPath = null
+  let reportError = null
+  let reportBytes = null
+  try {
+    const defaultName = path.basename(analysis.file.name, path.extname(analysis.file.name)) + '-bpm.html'
+    const target = typeof input.out === 'string' && input.out.trim() !== ''
+      ? resolveInputPath(input.out, baseDir)
+      : path.resolve(baseDir, defaultName)
+    const html = renderReport(analysis, { generatedAt: new Date().toISOString(), chartCheck })
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.writeFileSync(target, html, 'utf8')
+    reportPath = target
+    reportBytes = Buffer.byteLength(html, 'utf8')
+  } catch (error) {
+    // A read-only session directory must not cost the caller the measurement
+    // itself: the numbers are the deliverable, the file is the convenience.
+    reportError = String(error && error.message !== undefined ? error.message : error)
+  }
+
+  return { analysis, chartCheck, reportPath, reportBytes, reportError }
+}
+
+/** Register the tool. */
+export function apply(ctx, config) {
+  const defaults = normalizeConfig(config)
+  const tools = ctx.tools
+  if (tools === undefined || typeof tools.register !== 'function') {
+    console.error('dsh-bpm: the tools service is unavailable; bpm_analyze was not registered')
+    return
+  }
+
+  ctx.effect(() => tools.register({
+    name: 'bpm_analyze',
+    description:
+      'Measure the tempo of one local audio file and write a standalone HTML report next to it. '
+      + 'Run this BEFORE drawing a chart: the answer you actually need is the BPM and the first-beat offset to type '
+      + 'into the chart file, which this tool returns as a ready-to-use block. Decodes the audio, computes a '
+      + 'spectral-flux onset envelope, autocorrelation with parabolic peak refinement, a sliding-window tempo curve, '
+      + 'and segment classification. Reports whether the tempo is constant, a harmonic (3:2 / 2:1) variant of one '
+      + 'tempo, or genuinely changes, with the segments and their boundaries. Supports .ogg and .wav only (.mp3 '
+      + 'decoding is not present: the available decoders carry copyleft into the distributed bundle). Always reports '
+      + 'BOTH octave readings, because a pulse and its double score almost identically and the math cannot choose. '
+      + 'An optional ADOFAI chart may be supplied to cross-check phase AFTER the fact; it never enters the measurement, '
+      + 'and it is not needed to start a chart.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: {
+          type: 'string',
+          description: 'Audio file path, absolute or relative to the session working directory. ' + SUPPORTED_LABEL + ' only.',
+        },
+        out: {
+          type: 'string',
+          description: 'HTML report path, absolute or relative to the session working directory. '
+            + 'Defaults to `<track name>-bpm.html` in the session working directory.',
+        },
+        chart: {
+          type: 'string',
+          description: 'Optional .adofai chart used ONLY to cross-check the measured phase against the chart offset. '
+            + 'Its BPM never reaches the measurement.',
+        },
+        windowSec: {
+          type: 'number',
+          description: 'Sliding window length for the tempo curve, seconds. Default ' + defaults.windowSec + '.',
+        },
+        stepSec: {
+          type: 'number',
+          description: 'Sliding window step, seconds. Default ' + defaults.stepSec + '. Smaller steps locate a boundary '
+            + 'more precisely at proportionally more compute.',
+        },
+        tolerance: {
+          type: 'number',
+          description: 'Relative tolerance that decides `same tempo`. Default ' + defaults.tolerance + '.',
+        },
+        maxSeconds: {
+          type: 'number',
+          description: 'Analysis ceiling in seconds; longer files are truncated and the truncation is reported. Default '
+            + defaults.maxSeconds + '.',
+        },
+        phase: {
+          type: 'boolean',
+          description: 'Measure phase, grid alignment and hit quality. Default true; disable to save two extra passes.',
+        },
+      },
+      required: ['path'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        required: ['ok', 'file', 'audio', 'tempo', 'report'],
+        properties: {
+          ok: { type: 'boolean' },
+          file: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              path: { type: 'string' },
+              bytes: { type: 'integer' },
+              format: { type: 'string' },
+            },
+          },
+          audio: {
+            type: 'object',
+            properties: {
+              sampleRate: { type: 'integer' },
+              channels: { type: 'integer' },
+              durationSec: { type: 'number' },
+              analyzedSec: { type: 'number' },
+              truncated: { type: 'boolean' },
+              hop: { type: 'integer' },
+              frames: { type: 'integer' },
+            },
+          },
+          tempo: {
+            type: 'object',
+            properties: {
+              verdict: { type: 'string' },
+              mainBpm: { type: 'number' },
+              medianFoldedBpm: { type: 'number' },
+              octaveJitter: { type: 'number' },
+              windows: { type: 'integer' },
+              droppedFragments: { type: 'integer' },
+              note: { type: 'string' },
+              readings: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    label: { type: 'string' },
+                    bpm: { type: 'number' },
+                    note: { type: 'string' },
+                  },
+                },
+              },
+              segments: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    label: { type: 'string' },
+                    startSec: { type: 'number' },
+                    endSec: { type: 'number' },
+                    durationSec: { type: 'number' },
+                    bpm: { type: 'number' },
+                    equivalentBpm: { type: 'number' },
+                  },
+                },
+              },
+            },
+          },
+          candidates: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                bpm: { type: 'number' },
+                foldedBpm: { type: 'number' },
+                score: { type: 'number' },
+              },
+            },
+          },
+          phase: { type: 'object' },
+          chartReady: {
+            type: 'object',
+            properties: {
+              mode: { type: 'string' },
+              bpm: { type: 'number' },
+              doubledBpm: { type: 'number' },
+              offsetMs: { type: 'integer' },
+              note: { type: 'string' },
+              suggestion: { type: 'object' },
+              suggestionDoubled: { type: 'object' },
+              segments: { type: 'array', items: { type: 'object' } },
+            },
+          },
+          confidence: {
+            type: 'object',
+            properties: {
+              level: { type: 'string' },
+              score: { type: 'integer' },
+              reasons: { type: 'array', items: { type: 'string' } },
+            },
+          },
+          chartCheck: { type: 'object' },
+          timings: {
+            type: 'object',
+            properties: {
+              decodeMs: { type: 'integer' },
+              analyzeMs: { type: 'integer' },
+              curveMs: { type: 'integer' },
+              totalMs: { type: 'integer' },
+            },
+          },
+          report: {
+            type: 'object',
+            properties: {
+              path: { type: 'string' },
+              bytes: { type: 'integer' },
+            },
+          },
+          reportError: { type: 'string' },
+        },
+      },
+      render: (_args, value) => [{
+        type: 'text',
+        text: buildReportText(
+          value,
+          value.report !== undefined && value.report !== null && typeof value.report.path === 'string'
+            ? value.report.path
+            : null,
+          value.chartCheck !== undefined ? value.chartCheck : null,
+          typeof value.reportError === 'string' ? value.reportError : null,
+        ),
+      }],
+    },
+    async execute(args, exec) {
+      const input = args !== null && typeof args === 'object' ? args : {}
+      const sessionPath = exec !== undefined && exec !== null && exec.agent !== undefined && exec.agent !== null
+        && exec.agent.session !== undefined && exec.agent.session !== null
+        && exec.agent.session.header !== undefined && exec.agent.session.header !== null
+        ? exec.agent.session.header.cwd
+        : undefined
+
+      const { analysis, chartCheck, reportPath, reportBytes, reportError } = await runAnalysis(input, { cwd: sessionPath })
+
+      // The series (curve points and waveform samples) exists only for the HTML
+      // page; sending it through the tool result would spend tokens on data the
+      // model cannot use.
+      return buildToolResult(analysis, chartCheck, { path: reportPath, bytes: reportBytes, error: reportError })
+    },
+  }), 'dsh-bpm: bpm_analyze tool')
+
+  console.log('dsh-bpm: bpm_analyze registered (supported: ' + SUPPORTED_LABEL + ')')
+}

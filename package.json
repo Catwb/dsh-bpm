@@ -1,0 +1,57 @@
+{
+  "name": "@local/dsh-bpm",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Tempo inspector for DeepSeek Harness: measures BPM, detects tempo changes, and renders a standalone HTML report",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "bpm",
+    "tempo",
+    "beat-detection",
+    "audio",
+    "adofai"
+  ],
+  "author": "qiyao",
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/catwb/dsh-bpm.git"
+  },
+  "homepage": "https://github.com/catwb/dsh-bpm#readme",
+  "bugs": {
+    "url": "https://github.com/catwb/dsh-bpm/issues"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "locale/*.json",
+    "icon.svg",
+    "docs",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "smoke": "node tools/smoke.mjs",
+    "batch": "node tools/batch.mjs",
+    "check-schema": "node tools/check-schema.mjs",
+    "probe": "node tools/probe.mjs",
+    "curve": "node tools/tempocurve.mjs"
+  },
+  "dependencies": {
+    "@wasm-audio-decoders/ogg-vorbis": "^0.1.20"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "BPM 分析",
+    "description": "测量一首音频的速度，判断它到底有没有变速、变在哪，并生成一份可离线打开的 HTML 报告。只读解码后的音频，ADOFAI 谱面仅用于事后核对。",
+    "detail": "docs/DETAIL.md"
+  }
+}

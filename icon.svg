@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" width="36" height="36" role="img" aria-label="BPM inspector">
+  <!-- One subject: a tempo step. The lower run is the slower section, the upper
+       run the faster one, and the vertical riser is the moment it changed. -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M7.5 25.5H15.5" stroke="#8FB2F0" stroke-width="2.8"/>
+    <path d="M15.5 25.5V13.5" stroke="#5A8BE4" stroke-width="2.8"/>
+    <path d="M15.5 13.5H28.5" stroke="#2F6FEB" stroke-width="2.8"/>
+    <g stroke="#9AA7BD" stroke-width="1.5">
+      <path d="M9 29.5v2"/>
+      <path d="M18 29.5v2"/>
+      <path d="M27 29.5v2"/>
+    </g>
+    <circle cx="7.5" cy="25.5" r="2.1" fill="#2F6FEB" stroke="none"/>
+  </g>
+</svg>

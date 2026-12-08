@@ -1,0 +1,13 @@
+# Dependencies are installed per checkout; never commit them.
+node_modules/
+
+# Generated analysis output: reports, sample audio, CSV, click tracks.
+# Everything here is reproducible with `npm run smoke` / `npm run batch`.
+out/
+
+# Scratch space used by tools and one-off scripts.
+.tmp/
+
+*.log
+.DS_Store
+Thumbs.db
