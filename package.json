@@ -13,7 +13,8 @@
     "audio",
     "adofai"
   ],
-  "author": "qiyao",
+  "author": "catwb",
+  "license": "MIT",
   "engines": {
     "node": ">=20"
   },

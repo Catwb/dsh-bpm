@@ -103,8 +103,7 @@ working document, not marketing.
 - **Package name**: `dsh-bpm`, unscoped. Checked free on the npm registry on
   2026-12-08 (`https://registry.npmjs.org/dsh-bpm` returned 404), so no scope is
   needed. If that changes, fall back to a scope.
-- **LICENSE**: not yet chosen. The bundled ogg decoder is MIT; a licence must be
-  picked for this package itself.
+- **Licence**: MIT (see `LICENSE`). The bundled ogg decoder is also MIT.
 - **Publishing route**: use npm trusted publishing (GitHub Actions OIDC) rather
   than a long-lived token — the workflow needs `contents: read` at top level and
   `id-token: write` on the publish job only.
@@ -113,3 +112,7 @@ working document, not marketing.
 - **Renaming an installed package requires a reinstall**: the profile records the
   dependency by package name, so changing `name` means removing and installing
   the bundle again, then restarting.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
