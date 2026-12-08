@@ -1,0 +1,47 @@
+name: publish
+
+# Publishing is done from tags, never from a laptop: the npm registry trusts this
+# workflow through OIDC, so no token is stored anywhere in the repository.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+# Top level stays read-only. `id-token: write` is granted on the publish job
+# alone — job-level permissions REPLACE the workflow-level block, they do not
+# merge with it, so both keys have to be listed on the job.
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - name: Syntax
+        run: |
+          node --check index.js
+          for file in lib/*.js tools/*.mjs; do node --check "$file"; done
+      - name: Tool schema guard
+        run: npm run check-schema
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+      - run: npm ci
+      - name: Publish
+        run: npm publish --provenance --access public

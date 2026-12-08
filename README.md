@@ -104,9 +104,10 @@ working document, not marketing.
   2026-12-08 (`https://registry.npmjs.org/dsh-bpm` returned 404), so no scope is
   needed. If that changes, fall back to a scope.
 - **Licence**: MIT (see `LICENSE`). The bundled ogg decoder is also MIT.
-- **Publishing route**: use npm trusted publishing (GitHub Actions OIDC) rather
-  than a long-lived token — the workflow needs `contents: read` at top level and
-  `id-token: write` on the publish job only.
+- **Publishing route**: `.github/workflows/publish.yml` publishes from a `v*` tag
+  through npm trusted publishing (OIDC). There is no token in the repository.
+  Configure the trusted publisher on npmjs.com for this repository and that
+  workflow file, then `git tag v0.1.0 && git push origin v0.1.0`.
 - **`files`** already excludes development scripts; re-check the packed file list
   with `npm pack --dry-run` before the first release.
 - **Renaming an installed package requires a reinstall**: the profile records the
