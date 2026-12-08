@@ -20,11 +20,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/catwb/dsh-bpm.git"
+    "url": "git+https://github.com/Catwb/dsh-bpm.git"
   },
-  "homepage": "https://github.com/catwb/dsh-bpm#readme",
+  "homepage": "https://github.com/Catwb/dsh-bpm#readme",
   "bugs": {
-    "url": "https://github.com/catwb/dsh-bpm/issues"
+    "url": "https://github.com/Catwb/dsh-bpm/issues"
   },
   "exports": {
     ".": "./index.js",
