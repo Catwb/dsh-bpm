@@ -1,157 +1,118 @@
 # dsh-bpm
 
-A DeepSeek Harness plugin that measures the tempo of an audio file and writes a
-standalone HTML report — built for one job: **getting an accurate BPM and offset
-before you start drawing a chart.**
+**简体中文** · [English](README.en.md)
 
-A single BPM number is not very useful on its own. The hard question is *did this
-track change tempo, and where* — so the answer is a tempo curve and a segmented
-reading, plus the two values a chart file actually holds: BPM and the
-first-beat offset.
+给 DeepSeek Harness 用的音频测速插件，只做一件事：**在你动手画谱之前，把准确的 BPM 和 offset 给你。**
 
-## What it does
+单值 BPM 信息量很低。真问题是「这首歌变没变速、变在哪」，所以输出是一条 BPM 曲线加分段结果，再加上谱面文件真正需要的两个数：**BPM** 与**第一拍 offset**。
 
-- Decodes `.ogg` / `.oga` / `.wav` (wav is parsed by hand — RIFF, PCM 8/16/24/32-bit and float)
-- Computes a spectral-flux onset envelope, autocorrelation with parabolic peak refinement, a sliding-window tempo curve, and segment classification
-- Decides whether the tempo is `constant`, a harmonic (`3:2` / `2:1`) variant of one tempo, or genuinely `changes`, with the segments and their boundaries
-- Reports a **confidence level with reasons** — a low-confidence reading says so instead of printing a confident number
-- Renders a self-contained HTML report: step curve, waveform, segment table, phase diagnostics
-- Optionally cross-checks an ADOFAI chart **after the fact**; the chart never enters the measurement
+## 能做什么
 
-## Install
+- 解码 `.ogg` / `.oga` / `.wav`（wav 是手写 RIFF 解析，覆盖 PCM 8/16/24/32-bit 与 float）
+- 谱通量起音包络 → 自相关（抛物线插值细化峰）→ 滑窗 BPM 曲线 → 分段分类
+- 判定 `constant`（匀速）/ `harmonic-variant`（同速但有 3:2 或 2:1 拍感变体）/ `changes`（真变速），并给出分段与边界
+- 给出**带理由的置信度**：测不准就说测不准，不硬报一个确定的数
+- 生成自包含 HTML 报告：阶梯曲线、波形、分段表、相位诊断
+- 可选取 ADOFAI 谱面**事后**核对；谱面绝不参与测量
 
-As a Harness bundle:
+## 安装
+
+作为 Harness bundle 装：
 
 ```
-Plugins → Add plugin → install this directory (or the published package)
+Plugins → Add plugin → 选择本目录（或已发布的 npm 包）
 ```
 
-## Usage
+## 用法
 
-Hand it an audio file and let the agent call `bpm_analyze`:
+把音频交给 agent，由它调用 `bpm_analyze`：
 
-| parameter | required | meaning |
+| 参数 | 必填 | 含义 |
 |---|---|---|
-| `path` | yes | audio file, absolute or relative to the session working directory |
-| `out` | no | HTML report path; defaults to `<track name>-bpm.html` in the working directory |
-| `chart` | no | `.adofai` chart, **only** to cross-check the measured phase |
-| `windowSec` | no | sliding window length, default 12 |
-| `stepSec` | no | sliding window step, default 2 |
-| `tolerance` | no | relative tolerance for "same tempo", default 0.035 |
-| `maxSeconds` | no | analysis ceiling, default 1200; longer files are truncated and say so |
-| `phase` | no | measure phase and hit quality, default on |
+| `path` | 是 | 音频路径，绝对路径或相对会话工作目录 |
+| `out` | 否 | HTML 报告路径；默认写到工作目录下的 `<曲名>-bpm.html` |
+| `chart` | 否 | `.adofai` 谱面，**只**用于事后核对相位 |
+| `windowSec` | 否 | 滑窗长度，默认 12 秒 |
+| `stepSec` | 否 | 滑窗步长，默认 2 秒 |
+| `tolerance` | 否 | 判定「同速」的相对容差，默认 0.035 |
+| `maxSeconds` | 否 | 分析上限，默认 1200 秒；超长会截断并写明 |
+| `phase` | 否 | 是否测相位与命中质量，默认开 |
 
-## Reading the report
+## 怎么看这份报告
 
-The top block is the deliverable: a BPM, an offset, and the position of the first
-audible sound. Below it, a **layer table** lists every tempo grid that fits the
-same pulse:
+最上面那块就是交付物：BPM、offset、第一个可听音的位置。下面是一张**拍感层表**，列出所有能套住同一条脉冲的网格：
 
 ```
 | BPM | 关系 | offset | 首个音偏差 | 对齐 |
 ```
 
-Each row has its own offset — grids of different spacing do not share a start
-point, so an offset from one row must never be paired with another row's BPM.
-The bold row is the recommendation, chosen because its beats land on the music
-most precisely.
+**每一行都有自己的 offset。** 不同间距的网格不共享起点，所以绝不能用 A 行的 offset 配 B 行的 BPM。粗体那行是推荐网格——依据是它的拍点压在音乐上最准。
 
-Two numbers need care:
+两个数要小心读：
 
-- **`对齐` (grid alignment)** — how much more energy sits on this grid's beats than
-  everywhere else. It only proves periodicity, never that the *right* pulse was
-  locked.
-- **`p85`** — the 85th percentile of beat-to-onset deviation. Read it together
-  with hit rate: lowering the onset threshold raises hits and widens p85 at the
-  same time, which looks like an improvement and is not.
+- **「对齐」**——这层网格上的能量比其它地方高多少倍。它只证明**有规律**，不证明**锁对了位置**。
+- **「p85」**——拍点与最近起音偏差的 85 分位。必须和命中率一起读：把起音门槛降低会同时抬高命中率、恶化 p85，看着像变准了，其实不是。
 
-## Limitations, stated plainly
+## 已知限制（据实说明）
 
-- **`.ogg` / `.wav` only.** `.mp3` is refused with an explanation: the available
-  decoders carry copyleft into the distributed bundle, and a hand-written Layer
-  III decoder fails in the worst way — sounding correct while the spectrum skews.
-  Convert to **wav** (lossless) instead of ogg (a second lossy pass).
-- A tempo change shorter than 15 seconds is dropped. Missing a change is
-  preferred over inventing one.
-- Gradual tempo changes (accelerando / ritardando) are not handled.
-- Octave folding hides a true 2:1 change: 88 → 176 both fold to 88.
-- Low-frequency phase accuracy is limited by the FFT window (~23 ms), roughly six
-  times worse than the full band.
+- **只解 `.ogg` / `.wav`。** `.mp3` 会被明确拒绝并说明原因：现成解码器带 copyleft 会传染整个分发物，而手写 Layer III 解码器最坏的失败方式是「听着正常、频谱偏了」。**转成 wav**（无损），不要转 ogg（二次有损）。
+- 短于 15 秒的变速会被丢弃。宁可漏报，也不乱报。
+- 渐变变速（accelerando / ritardando）不适用。
+- 八度折叠会抹平真正的 2:1 变速：88 → 176 折叠后都是 88。
+- 低频带相位精度受 FFT 窗长（约 23 ms）限制，比全频带差约六倍。
 
-## Development
+## 开发
 
 ```
-npm run smoke -- <audio> [--chart level.adofai] [--out report.html] [--text]
-npm run batch -- <directory> [--json out.json]
+npm run smoke -- <音频> [--chart level.adofai] [--out 报告.html] [--text]
+npm run batch -- <目录> [--json out.json]
 npm run check-schema
 ```
 
-- `smoke` runs the same entry point the tool uses, renders the report, and checks
-  that the tool result survives a lossless JSON round trip (a `-0` in one field
-  used to make every call fail).
-- `batch` walks a chart library, ranks what needs review instead of listing
-  everything, and cross-checks any `level.adofai` it finds next to the audio.
-- `check-schema` registers the tool against a fake context and rejects strings a
-  strict provider would refuse — a bare double quote in a description fails the
-  whole turn on some providers and passes silently on others.
+- `smoke`：走工具用的同一条入口，渲染报告，并检查工具返回值能否通过 lossless JSON 往返（曾经有个字段的 `-0` 让每次调用都失败）。
+- `batch`：遍历一个曲库，只挑出**需要复核**的曲目，顺手对照音频旁的 `level.adofai`。
+- `check-schema`：用假 ctx 注册插件，检查有没有严格 provider 会拒收的字符串——描述里的裸双引号会让某些 provider 整轮失败，而宽松 provider 完全不报。
 
-`DESIGN.md` records what was measured, what was rejected, and why. It is a
-working document, not marketing.
+`DESIGN.md` 记录了测过什么、否决过什么、为什么。它是工作文档，不是宣传材料。
 
-## Releasing
+## 发布
 
-The **first** release has to be published by hand: npm creates a package on its
-first publish, and trusted publishing can only be configured for a package that
-already exists. After that, every release goes through CI with no credentials.
+**首次必须手动发**：npm 是在首次 `publish` 时创建包的，而 trusted publishing 只能给已经存在的包配置。
 
-**1. First release, from a local checkout**
+**1. 首次发布（本地）**
 
 ```bash
-npm whoami                       # confirm you are logged in as the owner
-npm login                        # if not
-npm publish                      # creates the package; no --provenance here
+npm whoami        # 确认登录的是包的所有者
+npm login         # 没登录就登录
+npm publish       # 首次不要加 --provenance
 ```
 
-> **Watch the registry.** This machine's npm is configured with
-> `registry=https://registry.npmmirror.com`, a read-only mirror that rejects
-> publishes. `publishConfig` in `package.json` pins publishing to
-> `registry.npmjs.org`, so a plain `npm publish` goes to the right place — check
-> with `npm publish --dry-run` (it prints `Publishing to …`) if unsure.
+> **注意源**：本机 npm 的 `registry` 指向 `registry.npmmirror.com`，那是只读镜像、不接受发布。`package.json` 里的 `publishConfig` 已经把发布目标钉在 `registry.npmjs.org`，所以直接 `npm publish` 会走对地方——不确定时用 `npm publish --dry-run` 看输出的 `Publishing to …`。
 
-**2. After the package exists**, on npmjs.com → `dsh-bpm` → Settings → Trusted
-Publisher, add:
+**2. 包存在之后**，在 npmjs.com → `dsh-bpm` → Settings → Trusted Publisher 填：
 
 - Repository: `Catwb/dsh-bpm`
 - Workflow filename: `publish.yml`
 
-**3. Every release after that**
+**3. 以后每次发版**
 
 ```bash
-npm version patch        # or minor / major, see the version rules below
-git push --follow-tags   # the v* tag triggers .github/workflows/publish.yml
+npm version patch        # 或 minor / major
+git push --follow-tags   # v* tag 触发 .github/workflows/publish.yml
 ```
 
-The workflow publishes with `--provenance` through OIDC. No token is stored in
-the repository.
+CI 通过 OIDC 带 provenance 发布，仓库里不存任何凭据。
 
-**Version rules** (from the project ledger): migration of stored data → minor or
-major; tool parameters or config keys added/renamed/removed → minor; any
-user-visible behaviour change → minor; bug fix, wording, styling → patch;
-1.0.0 only once the tool parameters and report format are frozen.
+**版本规则**：存储格式要迁移 → minor 起；工具参数或配置键增删改名 → minor；用户可感知的行为变化 → minor；纯 bug 修复、文案、样式 → patch；工具参数与报告格式冻结后才到 1.0.0。
 
-## Before the first release
+## 首次发布前的检查
 
-- **Package name**: `dsh-bpm`, unscoped. Checked free on the npm registry on
-  2026-12-08 (`https://registry.npmjs.org/dsh-bpm` returned 404).
-- **`private` must stay removed** — it is gone from `package.json`; putting it
-  back makes `npm publish` refuse with an error.
-- **Licence**: MIT (see `LICENSE`). The bundled ogg decoder is also MIT.
-- **`files`** already excludes development scripts; re-check the packed file list
-  with `npm pack --dry-run` before the first release.
-- **Renaming an installed package requires a reinstall**: the profile records the
-  dependency by package name, so changing `name` means removing and installing
-  the bundle again, then restarting.
+- **包名** `dsh-bpm`，无 scope。2026-12-08 查过 npm registry 未被占用（返回 404）。
+- **`private` 必须保持移除状态**——它已从 `package.json` 删除；加回去会让 `npm publish` 直接报错。
+- **许可证**：MIT，见 `LICENSE`。随包分发的 ogg 解码器也是 MIT。
+- **`files`** 已排除开发脚本；首次发布前用 `npm pack --dry-run` 再核对一次打包清单。
+- **改名已安装的包必须重装**：profile 按包名记录依赖，改 `name` 就得 remove 再 install，然后重启。
 
-## Licence
+## 许可证
 
-MIT. See [LICENSE](LICENSE).
+MIT，见 [LICENSE](LICENSE)。
