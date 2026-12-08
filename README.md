@@ -47,6 +47,8 @@ BPM 不是「曲子多快」的声明，而是**网格的旋钮**：一格 = 60 
 
 详细读法见 [`docs/DETAIL.md`](docs/DETAIL.md)，设计取舍与实测数据见 [`DESIGN.md`](DESIGN.md)。
 
+想看实际效果？[**示例报告**](docs/example-report.html)（下载后用浏览器打开，单文件、不联网）。
+
 ## 许可证
 
 MIT。

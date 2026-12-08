@@ -54,6 +54,9 @@ with different tile spacing; each row in the table is one of those choices.
 How to read the report: [`docs/DETAIL.md`](docs/DETAIL.md). Design decisions and
 measured data: [`DESIGN.md`](DESIGN.md).
 
+Want to see the real thing? [**Example report**](docs/example-report.html) —
+open it in a browser, single file, no network.
+
 ## Licence
 
 MIT.
