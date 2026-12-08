@@ -42,6 +42,12 @@ jobs:
         with:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
+      # Trusted publishing (OIDC) needs npm CLI 11.5 or newer. The npm bundled
+      # with Node 22 is 10.x, which does not know the OIDC flow at all: it looks
+      # for NODE_AUTH_TOKEN, finds none, and fails in about a second with
+      # ENEEDAUTH. That is exactly how the first two runs died.
+      - name: Upgrade npm for trusted publishing
+        run: npm install -g npm@latest
       - run: npm ci
       - name: Publish
         run: npm publish --provenance --access public
