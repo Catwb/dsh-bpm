@@ -2,61 +2,105 @@
 
 [简体中文](README.md) · **English**
 
-A DeepSeek Harness plugin that measures audio tempo — built to give you the
-**BPM and offset before you start drawing a chart.**
+An audio tempo and beat analysis plugin for DeepSeek Harness. It measures an audio track's **BPM**, **first-beat offset**, and **tempo structure** before you start charting, and generates a self-contained HTML report for offline inspection.
 
-```
-## Until Debut!.ogg
+---
+
+## Key Features
+
+- **Chart-Ready Parameters**: Outputs the recommended BPM, first-beat `offset`, and first significant onset position directly for chart initialization.
+- **Tempo-Change Detection & Segmentation**: Analyzes a sliding-window tempo curve to classify a track as constant tempo, harmonic feel variant, or genuine tempo change, along with segment ranges and boundary timestamps.
+- **Multi-Layer Tempo Table**: Presents common harmonic grid layers of the same underlying pulse (`main`, `4:3`, `3:2`, `2:1`), each with its own independently measured `offset`, first-onset deviation, autocorrelation strength, grid alignment ratio, and hit deviation (`p85`).
+- **Explainable Confidence Rating**: Combines main-tempo coverage, grid alignment ratio, and timing accuracy (`p85`) into a `high` / `medium` / `low` confidence assessment with explicit reasons — flagging uncertain signals instead of emitting false precision.
+- **Standalone Offline HTML Report**: Writes a single self-contained HTML file with embedded JSON data and interactive SVG charts (stepped tempo curve synced with audio waveform, window zoom/pan, raw sliding-window overlay, and ×2 toggle) requiring no network access.
+- **Optional Post-Hoc Chart Verification**: Accepts an existing `.adofai` chart to cross-check BPM relation and phase difference after analysis. Chart values never enter tempo or phase computation.
+
+---
+
+## Output Example
+
+Calling `bpm_analyze` returns a structured summary and writes an interactive HTML report:
+
+```markdown
+## Assertive _ Kasane Teto - Until Debut! (feat_ Kasane Teto).ogg
 **175** · offset **103 ms** · 第一个音 93 ms
-判定：同速 · 置信度 **高** · p85 5.1 ms · 5:23 / ogg
+判定：同速（有拍感变体） · 置信度 **高** · p85 5.1 ms · 5:23 / ogg
 
-| BPM | relation | offset | first-sound delta | grid |
-| 87.5   | main  | 442 | 337 | 6.17 |
-| 116.66 | 4:3   | 443 | 164 | 6.80 |
-| 131.25 | 3:2   | 214 | -121 | 2.96 |
-| **175** | 2:1  | 106 | **-13** | **8.43** |
+| BPM | 关系 | offset | 首个音偏差 | 对齐 |
+|---|---|---|---|---|
+| 87.5 | 主读数 | 442 | 337 | 6.17 |
+| 116.66 | 4:3 | 443 | 164 | 6.80 |
+| 131.25 | 3:2 | 214 | -121 | 2.96 |
+| **175** | 2:1 | 106 | -13 | 8.43 |
+
+每行的 offset 只配该行的 BPM；粗体是推荐层（拍点对齐最好）。
 ```
 
-## Install
+> To inspect a complete offline report, see [**`docs/example-report.html`**](docs/example-report.html) (single self-contained file; download and open locally in any browser).
 
-Plugins → Add plugin → pick this directory (or install `dsh-bpm` from npm).
+---
+
+## Requirements & Installation
+
+- **Requirements**: Node.js `>= 20`, DeepSeek Harness
+- **Installation**:
+  1. **Via npm**: In DeepSeek Harness, open `Plugins → Add plugin` and install `dsh-bpm`.
+  2. **From a local directory**: Clone or download this repository, then select the project root directory in `Plugins → Add plugin`.
+
+---
 
 ## Usage
 
-Hand an audio file to the agent and ask. Or call it directly:
+### 1. Natural-Language Invocation
 
-```
+Provide an audio file path or reference a workspace audio file in chat and ask the agent to analyze its tempo (e.g., *"Analyze the BPM and tempo changes of this track"*). The agent will invoke `bpm_analyze` automatically.
+
+### 2. Direct Tool Call
+
+```text
 bpm_analyze path="D:\Music\track.ogg"
 ```
 
-Optional: `out` (report path), `chart` (`.adofai` or Phigros `.json`, cross-check
-only), `windowSec`, `stepSec`, `maxSeconds`.
+### 3. Parameters
 
-## What you get
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `path` | `string` | Yes | — | Audio file path (absolute or relative to the session working directory). Supports `.ogg` / `.oga` / `.wav` only. |
+| `out` | `string` | No | `<track>-bpm.html` | Output path for the standalone HTML report, written to the session working directory by default. |
+| `chart` | `string` | No | — | Optional chart path (ADOFAI `.adofai` or Phigros `.json`, detected by content) used strictly for post-hoc phase verification; never enters measurement. |
+| `windowSec` | `number` | No | `12` | Sliding-window length for the tempo curve, in seconds. |
+| `stepSec` | `number` | No | `2` | Sliding-window step size, in seconds. Smaller steps locate tempo boundaries more finely at higher compute cost. |
+| `tolerance` | `number` | No | `0.035` | Relative tolerance threshold used to classify segments as the same tempo. |
+| `maxSeconds` | `number` | No | `1200` | Maximum analysis duration in seconds; longer tracks are truncated and explicitly noted in the report. |
+| `phase` | `boolean` | No | `true` | Whether to run phase estimation, grid alignment, and hit-quality evaluation. |
 
-- **BPM and offset**, ready to type into a chart
-- Whether the tempo **changes, and where**, with segment boundaries
-- Every **tempo layer** of the same pulse — each with its own separately measured
-  offset and grid quality
-- A **confidence level with reasons**: a poor reading says so instead of printing
-  a confident number
+---
 
-BPM is not a statement about how fast the music is — it is the **grid knob**:
-one tile = 60 / BPM seconds. Filling in 90, 135 or 180 describes the same pulse
-with different tile spacing; each row in the table is one of those choices.
+## Core Concept: BPM as a Timing Grid
 
-## Limits
+In charting, BPM is a **grid-spacing parameter** (`tile duration = 60 / BPM` seconds) rather than a single absolute claim about perceived speed. The same audio pulse can be charted on a 90, 135, or 180 BPM grid without changing the audio itself — only the tile granularity and rhythmic grouping change.
 
-- `.ogg` / `.wav` only. Convert mp3 to **wav** (lossless), not ogg (lossy again)
-- A tempo change shorter than 15 seconds is dropped; gradual changes are not handled
-- Octave folding hides a real 2:1 change (88 → 176 both read 88)
+Each row in the tempo-layer table represents one valid harmonic grid for the same pulse. **Every row's `offset` is measured independently for that specific grid**; switching BPM requires using the corresponding `offset` from that row.
 
-How to read the report: [`docs/DETAIL.md`](docs/DETAIL.md). Design decisions and
-measured data: [`DESIGN.md`](DESIGN.md).
+---
 
-Want to see the real thing? [**Example report**](docs/example-report.html) —
-open it in a browser, single file, no network.
+## Known Limitations
 
-## Licence
+- **Supported Formats**: Decodes `.ogg`, `.oga`, and `.wav` only. For `.mp3` files, convert to lossless **`.wav`** before analysis rather than re-encoding to `.ogg`, which introduces a second lossy pass and degrades high-frequency transients.
+- **Minimum Segment Duration**: Only tempo segments lasting `≥ 15 seconds` and spanning `≥ 4 analysis windows` are retained; shorter fluctuations are filtered out to prevent false positives.
+- **Gradual Tempo Changes**: The segmentation model targets step changes and does not handle continuous tempo drifts (*accelerando* / *ritardando*).
+- **Octave Folding**: Main-tempo classification applies octave folding, so a genuine `2:1` tempo change (e.g., 88 BPM → 176 BPM) collapses to the same folded reading.
 
-MIT.
+---
+
+## Documentation
+
+- [`docs/DETAIL.md`](docs/DETAIL.md) — Detailed guide to reading report metrics, selecting tempo layers, and understanding verdicts (Chinese)
+- [`DESIGN.md`](DESIGN.md) — Architecture decisions, algorithm trade-offs, and empirical benchmark data (Chinese)
+- [`docs/example-report.html`](docs/example-report.html) — Standalone offline HTML report example
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).
