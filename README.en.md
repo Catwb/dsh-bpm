@@ -29,8 +29,8 @@ Hand an audio file to the agent and ask. Or call it directly:
 bpm_analyze path="D:\Music\track.ogg"
 ```
 
-Optional: `out` (report path), `chart` (`.adofai`, cross-check only), `windowSec`,
-`stepSec`, `maxSeconds`.
+Optional: `out` (report path), `chart` (`.adofai` or Phigros `.json`, cross-check
+only), `windowSec`, `stepSec`, `maxSeconds`.
 
 ## What you get
 

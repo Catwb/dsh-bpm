@@ -28,7 +28,7 @@ Plugins → Add plugin → 选择本目录（或装 npm 上的 `dsh-bpm`）。
 bpm_analyze path="D:\音乐\track.ogg"
 ```
 
-可选参数：`out`（报告路径）、`chart`（`.adofai` 谱面，仅事后核对）、`windowSec`、`stepSec`、`maxSeconds`。
+可选参数：`out`（报告路径）、`chart`（`.adofai` 或 Phigros `.json`，仅事后核对）、`windowSec`、`stepSec`、`maxSeconds`。
 
 ## 它给什么
 

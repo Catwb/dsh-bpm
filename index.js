@@ -371,8 +371,9 @@ export function apply(ctx, config) {
         },
         chart: {
           type: 'string',
-          description: 'Optional .adofai chart used ONLY to cross-check the measured phase against the chart offset. '
-            + 'Its BPM never reaches the measurement.',
+          description: 'Optional chart used ONLY to cross-check the measured phase against the chart offset. '
+            + 'Accepts an ADOFAI `.adofai` level or a Phigros `.json` chart — the format is detected from the '
+            + 'content, not the extension. Its BPM never reaches the measurement.',
         },
         windowSec: {
           type: 'number',
