@@ -36,7 +36,7 @@ Calling `bpm_analyze` returns a structured summary and writes an interactive HTM
 每行的 offset 只配该行的 BPM；粗体是推荐层（拍点对齐最好）。
 ```
 
-> To inspect a complete offline report, see [**`docs/example-report.html`**](docs/example-report.html) (single self-contained file; download and open locally in any browser).
+> To inspect a complete offline report, see [**`docs/index.html`**](docs/index.html) (single self-contained file; download and open locally in any browser).
 
 ---
 
@@ -97,7 +97,7 @@ Each row in the tempo-layer table represents one valid harmonic grid for the sam
 
 - [`docs/DETAIL.md`](docs/DETAIL.md) — Detailed guide to reading report metrics, selecting tempo layers, and understanding verdicts (Chinese)
 - [`DESIGN.md`](DESIGN.md) — Architecture decisions, algorithm trade-offs, and empirical benchmark data (Chinese)
-- [`docs/example-report.html`](docs/example-report.html) — Standalone offline HTML report example
+- [`docs/index.html`](docs/index.html) — Standalone offline HTML report example
 
 ---
 

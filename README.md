@@ -36,7 +36,7 @@
 每行的 offset 只配该行的 BPM；粗体是推荐层（拍点对齐最好）。
 ```
 
-> 如需查看完整的离线可视化分析报告，请参考示例文件：[**`docs/example-report.html`**](docs/example-report.html)（下载后可直接在浏览器中离线打开）。
+> 如需查看完整的离线可视化分析报告，请参考示例文件：[**`docs/index.html`**](docs/index.html)（下载后可直接在浏览器中离线打开）。
 
 ---
 
@@ -97,7 +97,7 @@ bpm_analyze path="D:\Music\track.ogg"
 
 - [`docs/DETAIL.md`](docs/DETAIL.md) — 报告各指标含义、拍感层选择与判定规则详述
 - [`DESIGN.md`](DESIGN.md) — 架构设计、算法选型取舍与实测验证数据
-- [`docs/example-report.html`](docs/example-report.html) — 离线自包含 HTML 分析报告示例
+- [`docs/index.html`](docs/index.html) — 离线自包含 HTML 分析报告示例
 
 ---
 
