@@ -14,7 +14,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { analyzeTrack } from '../lib/analyze.js'
 import { renderReport } from '../lib/report.js'
-import { readChart, describeRelation, compareWithChart } from '../lib/chart.js'
+import { readChart, describeRelation, compareWithChart, referenceBpmFor } from '../lib/chart.js'
 import { buildReportText, buildToolResult } from '../index.js'
 
 /**
@@ -65,11 +65,10 @@ let chartCheck = null
 if (chart !== null) {
   try {
     const parsed = readChart(chart)
-    const suggested = result.chartReady !== null && result.chartReady !== undefined
-      && typeof result.chartReady.bpm === 'number'
-      ? result.chartReady.bpm
-      : result.tempo.mainBpm
-    const relation = parsed.bpm === null ? null : describeRelation(suggested, parsed.bpm)
+    const reference = referenceBpmFor(result)
+    const relation = parsed.bpm === null || reference === null || reference === undefined
+      ? null
+      : describeRelation(reference.bpm, parsed.bpm)
     // Same function the tool uses; see lib/chart.js.
     chartCheck = compareWithChart(result, parsed, relation)
   } catch (error) {

@@ -16,7 +16,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { analyzeTrack, DEFAULT_OPTIONS, resolveInputPath } from './lib/analyze.js'
 import { renderReport } from './lib/report.js'
-import { readChart, describeRelation, compareWithChart } from './lib/chart.js'
+import { readChart, describeRelation, compareWithChart, referenceBpmFor } from './lib/chart.js'
 import { SUPPORTED_LABEL } from './lib/decode.js'
 
 /** Loader row name. */
@@ -326,14 +326,17 @@ async function runAnalysis(input, context) {
     const chartPath = resolveInputPath(input.chart, baseDir)
     try {
       const chart = readChart(chartPath)
-      // Compare against the RECOMMENDED reading, not the folded median. Clockhands
-      // recommends 135 and its chart says 135 — reporting a 3:2 relation there
-      // describes a number the report does not actually suggest.
-      const suggested = analysis.chartReady !== null && analysis.chartReady !== undefined
-        && typeof analysis.chartReady.bpm === 'number'
-        ? analysis.chartReady.bpm
-        : analysis.tempo.mainBpm
-      const relation = chart.bpm === null ? null : describeRelation(suggested, chart.bpm)
+      // Compare against the measured STARTING tempo, not a whole-file summary.
+      // A chart states where the song begins; mainBpm is the median of the whole
+      // curve. On a track that climbs from 101 to 300 those differ, and using the
+      // median declared a correct 101.56 reading "unrelated" to a chart that
+      // opens at 101. referenceBpmFor() lives in chart.js so the tool and
+      // tools/smoke.mjs cannot drift into disagreeing answers.
+      const reference = referenceBpmFor(analysis)
+      const suggested = reference !== null && reference !== undefined ? reference.bpm : null
+      const relation = chart.bpm === null || suggested === null || suggested === undefined
+        ? null
+        : describeRelation(suggested, chart.bpm)
       // The comparison lives in chart.js so this tool and tools/smoke.mjs cannot
       // drift into disagreeing answers.
       chartCheck = compareWithChart(analysis, chart, relation)
