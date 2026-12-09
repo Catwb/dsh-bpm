@@ -165,15 +165,16 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
     ? ready.firstSoundMs + ' ms'
     : '—'
   // A gradual change has no offset to give: an offset describes where the grid
-  // starts, and there is no single grid. Printing "offset —" beside a real range
-  // would look like a missing measurement rather than a deliberate "none", so the
-  // rate of change takes that slot instead.
+  // starts, and there is no single grid. The absolute BPM is withheld for the
+  // same reason — see the note below — so the headline states what IS reliable:
+  // direction, rate, and where the audio starts.
   if (ready !== null && ready !== undefined && ready.mode === 'continuous-tempo' && ready.drift) {
     const drift = ready.drift
     const rate = drift.changePerMin === null || drift.changePerMin === undefined
       ? null
       : (drift.changePerMin >= 0 ? '+' : '') + drift.changePerMin + ' BPM/分'
-    lines.push('**' + headlineBpm + '**'
+    const direction = drift.direction === 'ritardando' ? '持续减速' : '持续加速'
+    lines.push('**' + direction + '**'
       + (rate !== null ? ' · 约 ' + rate : '')
       + ' · 首个音 ' + firstSoundText)
   } else {
@@ -223,15 +224,15 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
 
   // A steady track does not need a six-row table whose every row carries the same
   // number: that is noise shaped like evidence. It collapses to one line.
-  // A gradual track gets an explanation instead of a table: there are no
-  // boundaries to list, and inventing rows for it is exactly the defect this
-  // verdict exists to avoid.
   if (ready !== null && ready !== undefined && ready.mode === 'continuous-tempo') {
     const drift = ready.drift
     lines.push('')
-    lines.push('整曲速度持续变化，没有可以填入谱面的单一 BPM；谱面需要按时间点逐步设速。')
+    lines.push('整曲速度持续变化，不存在可直接填入谱面的单一 BPM。')
+    lines.push('曲线的绝对刻度取决于拍感层选取：同一条节奏脉冲既可读作 79 BPM，也可读作 158 BPM，'
+      + '两者在听感与节奏结构上无从区分，仅凭音频无法判定哪个是谱面使用的刻度。'
+      + '因此本报告仅给出变化趋势与速率，具体刻度须结合听感校准。')
     if (drift !== null && drift !== undefined && drift.fitR2 !== undefined) {
-      lines.push('（拟合 R² ' + drift.fitR2 + '，越接近 1 越说明这是连续渐变，而不是阶跃变速）')
+      lines.push('（直线拟合 R² ' + drift.fitR2 + '，用于判定连续渐变与阶跃变速，不用于标定绝对速度）')
     }
   } else if (ready !== null && ready !== undefined && ready.mode === 'multi-tempo') {
     const variableSegments = Array.isArray(ready.segments) ? ready.segments : []
@@ -288,6 +289,12 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
     if (chartCheck.relation !== null && chartCheck.relation !== undefined
       && chartCheck.relation.kind !== 'same' && chartCheck.relation.kind !== 'octave') {
       lines.push('读数关系：' + chartCheck.relation.text)
+    } else if ((chartCheck.relation === null || chartCheck.relation === undefined)
+      && ready !== null && ready !== undefined && ready.mode === 'continuous-tempo') {
+      // Silence here would read as "the comparison found nothing wrong". It did
+      // not run at all: a gradual curve has no determinable absolute scale, so
+      // there is no measured value to hold against the chart's.
+      lines.push('读数关系：渐变曲的绝对刻度不可判定，不与谱面做单点比对；变化趋势与速率见上。')
     }
     if (chartCheck.phaseSkipped !== undefined) lines.push('相位未核对：' + chartCheck.phaseSkipped)
   }
