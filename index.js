@@ -316,16 +316,16 @@ async function runAnalysis(input, context) {
   const baseDir = typeof context.cwd === 'string' && context.cwd !== '' ? context.cwd : process.cwd()
   const audioPath = resolveInputPath(input.path, baseDir)
 
-  const analysis = await analyzeTrack(
-    { path: audioPath },
-    {
-      windowSec: input.windowSec,
-      stepSec: input.stepSec,
-      tolerance: input.tolerance,
-      maxSeconds: input.maxSeconds,
-      phase: input.phase,
-    },
-  )
+  // Only pass what the caller actually set. Sending `{ windowSec: undefined }`
+  // overrides the library default with undefined, which disabled the adaptive
+  // window pass without any error: `undefined / 2` is NaN, the finer curve came
+  // back empty, and the comparison quietly kept the coarse one.
+  const options = {}
+  for (const key of ['windowSec', 'stepSec', 'tolerance', 'maxSeconds', 'phase']) {
+    if (input[key] !== undefined) options[key] = input[key]
+  }
+
+  const analysis = await analyzeTrack({ path: audioPath }, options)
 
   // ---- chart check (verification only) ----------------------------------
   let chartCheck = null
