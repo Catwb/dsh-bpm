@@ -128,7 +128,8 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
     tempo.verdict === 'constant' ? '同速'
       : tempo.verdict === 'harmonic-variant' ? '同速（有拍感变体）'
         : tempo.verdict === 'changes' ? '变速'
-          : '存疑'
+          : tempo.verdict === 'continuous-change' ? '渐变（无单一速度）'
+            : '存疑'
 
   lines.push('## ' + analysis.file.name)
 
@@ -142,6 +143,11 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
   if (ready !== null && ready !== undefined) {
     if (ready.mode === 'single-tempo') {
       headlineBpm = formatBpm(ready.suggestion, ready.bpm)
+    } else if (ready.mode === 'continuous-tempo') {
+      const drift = ready.drift
+      headlineBpm = drift !== null && drift !== undefined
+        ? drift.startBpm + ' → ' + drift.endBpm
+        : '—'
     } else {
       // Variable tempo has no "best aligned layer" to pick, so the headline uses
       // the doubled reading — the value the music is actually played at (a track
@@ -158,7 +164,21 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
     && ready.firstSoundMs !== null && ready.firstSoundMs !== undefined
     ? ready.firstSoundMs + ' ms'
     : '—'
-  lines.push('**' + headlineBpm + '** · offset **' + offsetText + '** · 第一个音 ' + firstSoundText)
+  // A gradual change has no offset to give: an offset describes where the grid
+  // starts, and there is no single grid. Printing "offset —" beside a real range
+  // would look like a missing measurement rather than a deliberate "none", so the
+  // rate of change takes that slot instead.
+  if (ready !== null && ready !== undefined && ready.mode === 'continuous-tempo' && ready.drift) {
+    const drift = ready.drift
+    const rate = drift.changePerMin === null || drift.changePerMin === undefined
+      ? null
+      : (drift.changePerMin >= 0 ? '+' : '') + drift.changePerMin + ' BPM/分'
+    lines.push('**' + headlineBpm + '**'
+      + (rate !== null ? ' · 约 ' + rate : '')
+      + ' · 首个音 ' + firstSoundText)
+  } else {
+    lines.push('**' + headlineBpm + '** · offset **' + offsetText + '** · 第一个音 ' + firstSoundText)
+  }
 
   const judgement = ['判定：' + verdict]
   if (analysis.confidence !== undefined && analysis.confidence !== null) {
@@ -203,7 +223,17 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
 
   // A steady track does not need a six-row table whose every row carries the same
   // number: that is noise shaped like evidence. It collapses to one line.
-  if (ready !== null && ready !== undefined && ready.mode === 'multi-tempo') {
+  // A gradual track gets an explanation instead of a table: there are no
+  // boundaries to list, and inventing rows for it is exactly the defect this
+  // verdict exists to avoid.
+  if (ready !== null && ready !== undefined && ready.mode === 'continuous-tempo') {
+    const drift = ready.drift
+    lines.push('')
+    lines.push('整曲速度持续变化，没有可以填入谱面的单一 BPM；谱面需要按时间点逐步设速。')
+    if (drift !== null && drift !== undefined && drift.fitR2 !== undefined) {
+      lines.push('（拟合 R² ' + drift.fitR2 + '，越接近 1 越说明这是连续渐变，而不是阶跃变速）')
+    }
+  } else if (ready !== null && ready !== undefined && ready.mode === 'multi-tempo') {
     const variableSegments = Array.isArray(ready.segments) ? ready.segments : []
     if (variableSegments.length > 0) {
       // Collapse runs of equal tempo. A sliding window splits one steady stretch

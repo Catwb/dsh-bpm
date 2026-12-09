@@ -88,8 +88,9 @@ Each row in the tempo-layer table represents one valid harmonic grid for the sam
 
 - **Supported Formats**: Decodes `.ogg`, `.oga`, and `.wav` only. For `.mp3` files, convert to lossless **`.wav`** before analysis rather than re-encoding to `.ogg`, which introduces a second lossy pass and degrades high-frequency transients.
 - **Minimum Segment Duration**: Only tempo segments lasting `≥ 15 seconds` and spanning `≥ 4 analysis windows` are retained; shorter fluctuations are filtered out to prevent false positives.
-- **Gradual Tempo Changes**: The segmentation model targets step changes and does not handle continuous tempo drifts (*accelerando* / *ritardando*).
-- **Octave Folding**: Main-tempo classification applies octave folding, so a genuine `2:1` tempo change (e.g., 88 BPM → 176 BPM) collapses to the same folded reading.
+- **Gradual Tempo Changes**: *Accelerando* / *ritardando* are reported as a continuous drift with a start tempo, end tempo, and rate of change, but **no single usable BPM** — such a track has none. Detection relies on how well the curve fits a straight line (R²); step changes fit poorly and are not misreported as drifts.
+- **Fast Drift**: The default 12-second window is too coarse for drifts of roughly +1 BPM per second, which it averages away. Known case: `Trina Lydia - BPM = BPM + 1` (100 → 300 BPM) is still not reconstructed reliably; lower `windowSec` to inspect the detail.
+- **Octave Folding**: Main-tempo classification applies octave folding, so a genuine `2:1` tempo change (e.g., 88 BPM → 176 BPM) collapses to the same folded reading. Scattered octave jumps between adjacent windows are now reconciled, but a *whole stretch* locked onto the wrong octave layer can still survive.
 
 ---
 
