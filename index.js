@@ -129,7 +129,8 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
       : tempo.verdict === 'harmonic-variant' ? '同速（有拍感变体）'
         : tempo.verdict === 'changes' ? '变速'
           : tempo.verdict === 'continuous-change' ? '渐变（无单一速度）'
-            : '存疑'
+            : tempo.verdict === 'mixed' ? '复合（恒速 + 变速）'
+              : '存疑'
 
   lines.push('## ' + analysis.file.name)
 
@@ -148,6 +149,13 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
       headlineBpm = drift !== null && drift !== undefined
         ? drift.startBpm + ' → ' + drift.endBpm
         : '—'
+    } else if (ready.mode === 'mixed-tempo') {
+      // A compound track has no single headline number; show the first section,
+      // which is what a chart starts on, and let the table carry the rest.
+      const first = Array.isArray(ready.sections) && ready.sections.length > 0 ? ready.sections[0] : null
+      headlineBpm = first === null
+        ? '—'
+        : (first.kind === 'steady' ? first.bpm : first.startBpm + ' → ' + first.endBpm)
     } else {
       // Variable tempo has no "best aligned layer" to pick, so the headline uses
       // the doubled reading — the value the music is actually played at (a track
@@ -224,7 +232,30 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
 
   // A steady track does not need a six-row table whose every row carries the same
   // number: that is noise shaped like evidence. It collapses to one line.
-  if (ready !== null && ready !== undefined && ready.mode === 'continuous-tempo') {
+  if (ready !== null && ready !== undefined && ready.mode === 'mixed-tempo') {
+    const sections = Array.isArray(ready.sections) ? ready.sections : []
+    if (sections.length > 0) {
+      lines.push('')
+      lines.push('| 时段 | 类型 | BPM |')
+      lines.push('|---|---|---|')
+      for (const section of sections) {
+        const span = clock(section.startSec) + ' – ' + clock(section.endSec)
+        if (section.kind === 'steady') {
+          lines.push('| ' + span + ' | 恒速 | **' + section.bpm + '** |')
+        } else {
+          const rate = section.ratePerMin === null || section.ratePerMin === undefined
+            ? ''
+            : '（约 ' + (section.ratePerMin >= 0 ? '+' : '') + section.ratePerMin + ' BPM/分）'
+          lines.push('| ' + span + ' | '
+            + (section.direction === 'ritardando' ? '渐慢' : '渐快') + ' | '
+            + section.startBpm + ' → ' + section.endBpm + rate + ' |')
+        }
+      }
+      lines.push('')
+      lines.push('每段的速度只对该段有效，跨段平均会得到一个两段都不成立的值；'
+        + '渐变段内仍需按时间点逐步设速。')
+    }
+  } else if (ready !== null && ready !== undefined && ready.mode === 'continuous-tempo') {
     const drift = ready.drift
     lines.push('')
     lines.push('整曲速度持续变化，不存在可直接填入谱面的单一 BPM。')
