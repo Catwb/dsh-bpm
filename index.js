@@ -176,7 +176,13 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
   // starts, and there is no single grid. The absolute BPM is withheld for the
   // same reason — see the note below — so the headline states what IS reliable:
   // direction, rate, and where the audio starts.
-  if (ready !== null && ready !== undefined && ready.mode === 'continuous-tempo' && ready.drift) {
+  // When the audio outran the analysis resolution there is no usable number, and
+  // printing one next to a warning that says "the BPM above is not usable" is a
+  // contradiction. The headline states the refusal instead.
+  const unresolved = analysis.resolution !== null && analysis.resolution !== undefined
+  if (unresolved) {
+    lines.push('**速度不可判定** · 首个音 ' + firstSoundText)
+  } else if (ready !== null && ready !== undefined && ready.mode === 'continuous-tempo' && ready.drift) {
     const drift = ready.drift
     const rate = drift.changePerMin === null || drift.changePerMin === undefined
       ? null
@@ -203,6 +209,24 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
   judgement.push(clock(analysis.audio.durationSec) + ' / ' + analysis.file.format)
   if (analysis.audio.truncated) judgement.push('只分析了前 ' + clock(analysis.audio.analyzedSec))
   lines.push(judgement.join(' · '))
+
+  // An unmeasurable answer must say so rather than print its least-bad guess.
+  // The verdict above stays (it reflects what the measurement saw), but the
+  // reader is told plainly that the number is not usable and what to use instead.
+  const resolution = analysis.resolution
+  if (unresolved) {
+    lines.push('')
+    lines.push('⚠ **击打密度超出可靠测量范围**')
+    lines.push('检出 ' + resolution.onsetPerSec + ' 个/秒的击打（常见曲目为 2–6），'
+      + '最佳网格对齐比仅 ' + resolution.bestAlignment + '（正常应 ≥ 5）。'
+      + '每拍时长已接近分析窗口的时间分辨率，任何网格都无法稳定对齐，因此不给出可用数值。')
+    if (Array.isArray(resolution.alternatives) && resolution.alternatives.length > 0) {
+      lines.push('建议按检测到的主脉冲制谱：**' + resolution.alternatives[0] + ' BPM**'
+        + (resolution.alternatives.length > 1
+          ? '，或使用其 1/2（' + resolution.alternatives[1] + '）、1/4（' + resolution.alternatives[2] + '）读法'
+          : ''))
+    }
+  }
 
   // The layer table is the one place a chart author chooses a grid, so it stays —
   // but only when there is an actual choice to make.
