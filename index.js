@@ -234,6 +234,19 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
     if (drift !== null && drift !== undefined && drift.fitR2 !== undefined) {
       lines.push('（直线拟合 R² ' + drift.fitR2 + '，用于判定连续渐变与阶跃变速，不用于标定绝对速度）')
     }
+    // The two ends answer different questions, so both are printed. The measured
+    // one is where the audio still supported a reading; the tail one is where
+    // the ramp mathematically lands. Showing only the tail invites writing beats
+    // into silence; showing only the measured one looks like the ramp is cut off.
+    if (drift !== null && drift !== undefined
+      && drift.endBpm !== null && drift.endBpm !== undefined
+      && drift.endBpmAtTail !== null && drift.endBpmAtTail !== undefined
+      && drift.endMeasuredAtSec !== null && drift.endMeasuredAtSec !== undefined) {
+      lines.push('')
+      lines.push('末段实测 **' + drift.endBpm + ' BPM**（' + clock(drift.endMeasuredAtSec) + '）'
+        + ' · 外推至曲尾 **' + drift.endBpmAtTail + ' BPM**（' + clock(drift.tailSec) + '，'
+        + '该区间可能已无有效击打，仅供估算）')
+    }
   } else if (ready !== null && ready !== undefined && ready.mode === 'multi-tempo') {
     const variableSegments = Array.isArray(ready.segments) ? ready.segments : []
     if (variableSegments.length > 0) {
