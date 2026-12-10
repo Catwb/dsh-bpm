@@ -278,6 +278,21 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
       lines.push('')
       lines.push('每段的速度只对该段有效，跨段平均会得到一个两段都不成立的值；'
         + '渐变段内仍需按时间点逐步设速。')
+
+      // The ramp inside a compound track needs the same timetable a whole-track
+      // ramp gets; a boundary followed by "144 → 212" leaves the middle blank.
+      const ramps = sections.filter((section) => section.kind === 'ramp'
+        && Array.isArray(section.readings) && section.readings.length > 2)
+      for (const ramp of ramps) {
+        lines.push('')
+        lines.push(clock(ramp.startSec) + ' 起的渐变段分点取值（按拟合结果求值，非逐点实测）：')
+        lines.push('')
+        lines.push('| 时刻 | BPM |')
+        lines.push('|---|---|')
+        for (const row of ramp.readings) {
+          lines.push('| ' + clock(row.atSec) + ' | ' + row.bpm + ' |')
+        }
+      }
     }
   } else if (ready !== null && ready !== undefined && ready.mode === 'continuous-tempo') {
     const drift = ready.drift
@@ -301,6 +316,19 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
       lines.push('末段实测 **' + drift.endBpm + ' BPM**（' + clock(drift.endMeasuredAtSec) + '）'
         + ' · 外推至曲尾 **' + drift.endBpmAtTail + ' BPM**（' + clock(drift.tailSec) + '，'
         + '该区间可能已无有效击打，仅供估算）')
+    }
+    const readings = drift !== null && drift !== undefined && Array.isArray(drift.readings)
+      ? drift.readings
+      : []
+    if (readings.length > 2) {
+      lines.push('')
+      lines.push('沿趋势线的分点取值（按拟合结果求值，非逐点实测）：')
+      lines.push('')
+      lines.push('| 时刻 | BPM |')
+      lines.push('|---|---|')
+      for (const row of readings) {
+        lines.push('| ' + clock(row.atSec) + ' | ' + row.bpm + ' |')
+      }
     }
   } else if (ready !== null && ready !== undefined && ready.mode === 'multi-tempo') {
     const variableSegments = Array.isArray(ready.segments) ? ready.segments : []
