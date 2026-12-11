@@ -1,6 +1,6 @@
 {
   "name": "dsh-bpm",
-  "version": "0.8.0",
+  "version": "1.0.0",
   "type": "module",
   "description": "Tempo inspector for DeepSeek Harness: measures BPM, detects tempo changes, and renders a standalone HTML report",
   "keywords": [
@@ -54,7 +54,8 @@
     "batch": "node tools/batch.mjs",
     "check-schema": "node tools/check-schema.mjs",
     "probe": "node tools/probe.mjs",
-    "curve": "node tools/tempocurve.mjs"
+    "curve": "node tools/tempocurve.mjs",
+    "test": "node tests/run.mjs"
   },
   "dependencies": {
     "@wasm-audio-decoders/ogg-vorbis": "^0.1.20"

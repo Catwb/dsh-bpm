@@ -29,6 +29,11 @@ jobs:
           for file in lib/*.js tools/*.mjs; do node --check "$file"; done
       - name: Tool schema guard
         run: npm run check-schema
+      # Regression tests. Synthetic tracks are generated at runtime, so this
+      # needs no fixtures and runs anywhere; real-sample probes skip silently
+      # when DSH_BPM_SAMPLES is unset.
+      - name: Regression tests
+        run: npm test
 
   publish:
     needs: check

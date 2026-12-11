@@ -1,0 +1,295 @@
+#!/usr/bin/env node
+/**
+ * 回归测试。
+ *
+ * 两条轨道：
+ *   1. 合成音（必跑）——测试时现场生成，不提交任何二进制，任何机器 clone
+ *      下来都能验证核心判定逻辑：恒速、连续渐变、复合结构。
+ *   2. 真实曲目（可选）——只有本机存在音频时才跑，用已知的实测值做回归。
+ *      路径从环境变量 DSH_BPM_SAMPLES 读。
+ *
+ * 用法：
+ *   npm test
+ *   DSH_BPM_SAMPLES=/path/to/samples npm test
+ *
+ * 退出码：全部通过 0，任一失败 1。
+ */
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { analyzeTrack } from '../lib/analyze.js'
+import { renderReport } from '../lib/report.js'
+import { buildToolResult } from '../index.js'
+
+const SR = 44100
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-bpm-test-'))
+
+let passed = 0
+let failed = 0
+const failures = []
+
+// ---------- 合成音频 ----------
+
+function click(samples, atSec, amp) {
+  const dur = 0.045
+  const n = Math.floor(dur * SR)
+  const start = Math.round(atSec * SR)
+  for (let i = 0; i < n; i++) {
+    const idx = start + i
+    if (idx < 0 || idx >= samples.length) break
+    const t = i / SR
+    const env = Math.exp(-t * 55)
+    const tone = Math.sin(2 * Math.PI * 150 * t) * 0.72 + Math.sin(2 * Math.PI * 900 * t) * 0.28
+    samples[idx] += env * tone * amp
+  }
+}
+
+function writeWav(file, samples) {
+  const dataSize = samples.length * 2
+  const buf = Buffer.alloc(44 + dataSize)
+  buf.write('RIFF', 0)
+  buf.writeUInt32LE(36 + dataSize, 4)
+  buf.write('WAVE', 8)
+  buf.write('fmt ', 12)
+  buf.writeUInt32LE(16, 16)
+  buf.writeUInt16LE(1, 20)
+  buf.writeUInt16LE(1, 22)
+  buf.writeUInt32LE(SR, 24)
+  buf.writeUInt32LE(SR * 2, 28)
+  buf.writeUInt16LE(2, 32)
+  buf.writeUInt16LE(16, 34)
+  buf.write('data', 36)
+  buf.writeUInt32LE(dataSize, 40)
+  for (let i = 0; i < samples.length; i++) {
+    let v = samples[i]
+    if (v > 1) v = 1
+    else if (v < -1) v = -1
+    buf.writeInt16LE(Math.round(v * 32767), 44 + i * 2)
+  }
+  fs.writeFileSync(file, buf)
+  return file
+}
+
+function makeSteady(bpm, seconds) {
+  const samples = new Float32Array(SR * seconds)
+  const beatSec = 60 / bpm
+  let t = 1.0
+  let beat = 0
+  while (t < seconds - 1) {
+    click(samples, t, beat % 4 === 0 ? 0.95 : 0.62)
+    t += beatSec
+    beat++
+  }
+  return writeWav(path.join(tmpDir, 'steady-' + bpm + '.wav'), samples)
+}
+
+function makeRamp(startBpm, endBpm, seconds) {
+  const samples = new Float32Array(SR * seconds)
+  const rampDur = seconds - 2
+  let t = 1.0
+  while (t < seconds - 1) {
+    const progress = Math.min(1, (t - 1.0) / rampDur)
+    const bpm = startBpm + (endBpm - startBpm) * progress
+    click(samples, t, 0.7)
+    t += 60 / bpm
+  }
+  return writeWav(path.join(tmpDir, 'ramp.wav'), samples)
+}
+
+function makeMixed() {
+  const total = 90
+  const steadyUntil = 40
+  const samples = new Float32Array(SR * total)
+  let t = 1.0
+  while (t < steadyUntil) {
+    for (let b = 0; b < 4; b++) {
+      const at = t + b * (60 / 140)
+      if (at < steadyUntil) click(samples, at, b === 0 ? 0.95 : 0.62)
+    }
+    t += 4 * (60 / 140)
+  }
+  t = steadyUntil
+  while (t < total - 1) {
+    const progress = (t - steadyUntil) / (total - 1 - steadyUntil)
+    click(samples, t, 0.7)
+    t += 60 / (140 + 80 * progress)
+  }
+  return writeWav(path.join(tmpDir, 'mixed.wav'), samples)
+}
+
+// ---------- 断言 ----------
+
+function near(actual, expected, tolerance, label) {
+  if (typeof actual !== 'number' || !Number.isFinite(actual)) {
+    return label + '：期望 ' + expected + '，实际 ' + actual
+  }
+  if (Math.abs(actual - expected) > tolerance) {
+    return label + '：期望 ' + expected + ' ±' + tolerance + '，实际 ' + actual.toFixed(2)
+  }
+  return null
+}
+
+function equals(actual, expected, label) {
+  if (actual !== expected) {
+    return label + '：期望 ' + JSON.stringify(expected) + '，实际 ' + JSON.stringify(actual)
+  }
+  return null
+}
+
+async function check(name, file, probes) {
+  let result
+  try {
+    result = await analyzeTrack({ path: file })
+  } catch (error) {
+    failed++
+    failures.push(name + '：分析抛错 ' + (error && error.message))
+    console.log('  FAIL ' + name + '（分析抛错）')
+    return
+  }
+
+  const problems = []
+  for (const probe of probes) {
+    const message = probe(result)
+    if (message !== null) problems.push(message)
+  }
+
+  try {
+    const html = renderReport(result, { generatedAt: new Date().toISOString(), chartCheck: null })
+    if (!html.includes('<!DOCTYPE html>')) problems.push('报告缺少 doctype')
+    if (!html.includes('id="payload"')) problems.push('报告缺少 payload')
+    if (!html.includes('</html>')) problems.push('报告被截断')
+  } catch (error) {
+    problems.push('报告渲染抛错：' + (error && error.message))
+  }
+
+  try {
+    const toolResult = buildToolResult(result, null, { path: 'x.html', bytes: 1, error: null })
+    const round = JSON.parse(JSON.stringify(toolResult))
+    const walk = (a, b, at) => {
+      if (typeof a === 'number') {
+        if (!Number.isFinite(a)) problems.push(at + ' 非有限数')
+        else if (Object.is(a, -0) && !Object.is(b, -0)) problems.push(at + ' 是 -0，JSON 会变成 0')
+        else if (a !== b) problems.push(at + ' 往返后改变')
+        return
+      }
+      if (a === null || typeof a !== 'object') return
+      for (const k of Object.keys(a)) walk(a[k], b === null ? undefined : b[k], at + '.' + k)
+    }
+    walk(toolResult, round, '$')
+  } catch (error) {
+    problems.push('工具结果构造抛错：' + (error && error.message))
+  }
+
+  if (problems.length === 0) {
+    passed++
+    console.log('  ok   ' + name)
+  } else {
+    failed++
+    console.log('  FAIL ' + name)
+    for (const p of problems) {
+      console.log('       ' + p)
+      failures.push(name + '：' + p)
+    }
+  }
+}
+
+// ---------- 用例 ----------
+
+console.log('生成合成音频…')
+const steady120 = makeSteady(120, 60)
+const ramp = makeRamp(120, 172, 90)
+const mixed = makeMixed()
+console.log('')
+
+console.log('合成音（必跑）')
+await check('恒定 120 BPM', steady120, [
+  (r) => equals(r.tempo.verdict, 'constant', 'verdict'),
+  (r) => near(r.chartReady.bpm, 120, 0.6, '推荐 BPM'),
+  (r) => (r.confidence.level === 'high' ? null : '置信度应为 high，实际 ' + r.confidence.level),
+])
+
+await check('连续渐变 120 -> 172', ramp, [
+  (r) => equals(r.tempo.verdict, 'continuous-change', 'verdict'),
+  (r) => near(r.chartReady.drift.startBpm, 120, 8, '起点 BPM'),
+  (r) => near(r.chartReady.drift.endBpm, 172, 10, '终点 BPM'),
+  (r) => (Array.isArray(r.chartReady.drift.readings) && r.chartReady.drift.readings.length > 3
+    ? null : '缺少分点读数表'),
+])
+
+await check('复合曲（140 恒速 + 140->220）', mixed, [
+  (r) => equals(r.tempo.verdict, 'mixed', 'verdict'),
+  (r) => equals(r.chartReady.sections.length, 2, '结构段数'),
+  (r) => {
+    const steady = r.chartReady.sections.find((s) => s.kind === 'steady')
+    if (!steady) return '缺少恒速段'
+    return near(steady.bpm, 140, 3, '恒速段 BPM')
+  },
+  (r) => {
+    const rampSection = r.chartReady.sections.find((s) => s.kind === 'ramp')
+    if (!rampSection) return '缺少渐变段'
+    return near(rampSection.endBpm, 220, 12, '渐变段终点 BPM')
+  },
+])
+
+// ---------- 真实曲目（可选）----------
+
+const samplesRoot = process.env.DSH_BPM_SAMPLES || ''
+const realCases = [
+  {
+    name: 'Until Debut（175 BPM 基准）',
+    file: 'Assertive _ Kasane Teto - Until Debut! (feat_ Kasane Teto).ogg',
+    probes: [
+      (r) => near(r.chartReady.bpm, 175, 0.5, '推荐 BPM'),
+      (r) => near(r.chartReady.offsetMs, 103, 6, 'offset'),
+      (r) => near(r.phase.hitQuality.allBands.p85Ms, 5.1, 2, 'p85'),
+    ],
+  },
+  {
+    name: 'Cheerio!（128 BPM）',
+    file: 'SuggestedCopy7 - Cheerio!.ogg',
+    probes: [
+      (r) => near(r.chartReady.bpm, 128, 1, '推荐 BPM'),
+      (r) => (r.confidence.level === 'high' ? null : '置信度应为 high'),
+    ],
+  },
+  {
+    name: 'BPM = BPM + 1（渐变）',
+    file: 'Compressed/BPBE1.ogg',
+    probes: [
+      (r) => equals(r.tempo.verdict, 'continuous-change', 'verdict'),
+      (r) => near(r.chartReady.drift.startBpm, 101, 8, '起点 BPM'),
+      (r) => near(r.chartReady.drift.endBpm, 300, 12, '终点 BPM'),
+    ],
+  },
+]
+
+const available = samplesRoot !== ''
+  ? realCases.filter((c) => fs.existsSync(path.join(samplesRoot, c.file)))
+  : []
+
+if (available.length === 0) {
+  console.log('')
+  console.log('真实曲目：跳过（未设置 DSH_BPM_SAMPLES 或样本不存在）')
+} else {
+  console.log('')
+  console.log('真实曲目（' + available.length + ' 首）')
+  for (const c of available) {
+    await check(c.name, path.join(samplesRoot, c.file), c.probes)
+  }
+}
+
+// ---------- 收尾 ----------
+
+try {
+  fs.rmSync(tmpDir, { recursive: true, force: true })
+} catch {
+  // 清不掉临时目录不影响结论
+}
+
+console.log('')
+console.log('通过 ' + passed + '，失败 ' + failed)
+if (failed > 0) {
+  console.log('')
+  for (const f of failures) console.log('  - ' + f)
+  process.exit(1)
+}
