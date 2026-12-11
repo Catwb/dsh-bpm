@@ -1,6 +1,6 @@
 {
   "name": "dsh-bpm",
-  "version": "0.7.3",
+  "version": "0.8.0",
   "type": "module",
   "description": "Tempo inspector for DeepSeek Harness: measures BPM, detects tempo changes, and renders a standalone HTML report",
   "keywords": [
