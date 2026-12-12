@@ -197,6 +197,7 @@ async function check(name, file, probes) {
 
 console.log('生成合成音频…')
 const steady120 = makeSteady(120, 60)
+const steady220 = makeSteady(220, 40)
 const ramp = makeRamp(120, 172, 90)
 const mixed = makeMixed()
 console.log('')
@@ -206,6 +207,24 @@ await check('恒定 120 BPM', steady120, [
   (r) => equals(r.tempo.verdict, 'constant', 'verdict'),
   (r) => near(r.chartReady.bpm, 120, 0.6, '推荐 BPM'),
   (r) => (r.confidence.level === 'high' ? null : '置信度应为 high，实际 ' + r.confidence.level),
+])
+
+// 稳定曲在 170 BPM 的折叠上限两侧分成了两个八度层：原始读数列排成
+// 220 / 147 / 110 的阶梯，拟合把它读成一条 268 -> 82 的下降线（R² 0.937），
+// 整首歌被判成「连续减速」，chartReady.bpm 变成 null——稳定曲被报告成无法写谱面。
+// 折叠空间里这 37 个窗口有 34 个在同一层，所以判据用 p10/p90 而不是 max/min
+// （三个异常窗口就能把 max/min 撑到 1.33，实测过，那样拦不住）。
+await check('恒定 220 BPM（防层分裂被当成渐变）', steady220, [
+  (r) => equals(r.tempo.verdict, 'constant', 'verdict'),
+  (r) => equals(r.chartReady.mode, 'single-tempo', '模式'),
+  (r) => {
+    const bpm = r.chartReady.bpm
+    if (typeof bpm !== 'number') return '推荐 BPM 为 null'
+    // 推荐哪一层取决于对齐比，220 和 110 都描述同一条脉冲，都算对
+    const nearHigh = Math.abs(bpm - 220) / 220 < 0.02
+    const nearLow = Math.abs(bpm - 110) / 110 < 0.02
+    return nearHigh || nearLow ? null : '推荐 BPM 应为 220 或 110，实际 ' + bpm
+  },
 ])
 
 await check('连续渐变 120 -> 172', ramp, [
