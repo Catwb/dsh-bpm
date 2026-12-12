@@ -18,6 +18,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { analyzeTrack } from '../lib/analyze.js'
+import { analyzeHighBpm } from '../lib/highbpm.js'
 import { renderReport } from '../lib/report.js'
 import { buildToolResult } from '../index.js'
 
@@ -314,6 +315,64 @@ if (available.length === 0) {
   console.log('真实曲目（' + available.length + ' 首）')
   for (const c of available) {
     await check(c.name, path.join(samplesRoot, c.file), c.probes)
+  }
+}
+
+// ---------- 高速曲（可选）----------
+//
+// 高速引擎给的是候选表而不是唯一答案，所以这里不验「主候选等于真值」——
+// 实测 2023/2024 的主候选是 2 倍层。验的是「正确层在候选表里且数值够准」，
+// 那才是这个引擎承诺的东西。
+
+const highRoot = path.join(process.cwd(), '高速曲')
+const highCases = [
+  { name: '高速 2021', file: '2021.mp3', truth: 2021 },
+  { name: '高速 2022', file: '2022.mp3', truth: 2022 },
+  { name: '高速 2023', file: '2023.mp3', truth: 2023 },
+  { name: '高速 Hello (BPM) 2024', file: 'ZCR223 - Hello (BPM) 2024.mp3', truth: 2024 },
+]
+
+const highAvailable = fs.existsSync(highRoot)
+  ? highCases.filter((c) => fs.existsSync(path.join(highRoot, c.file)))
+  : []
+
+if (highAvailable.length === 0) {
+  console.log('')
+  console.log('高速曲：跳过（未找到 高速曲/ 样本目录）')
+} else {
+  console.log('')
+  console.log('高速曲（' + highAvailable.length + ' 首）')
+  for (const c of highAvailable) {
+    let result
+    try {
+      result = await analyzeHighBpm(path.join(highRoot, c.file))
+    } catch (error) {
+      failed++
+      console.log('  FAIL ' + c.name + '（分析抛错：' + (error && error.message) + '）')
+      continue
+    }
+    const problems = []
+    if (result.tempo.verdict !== 'measured') problems.push('判定应为 measured，实际 ' + result.tempo.verdict)
+    const hit = result.tempo.candidates.find((x) => Math.abs(x.bpm - c.truth) / c.truth < 0.02)
+    if (hit === undefined) {
+      problems.push('候选表里没有 ' + c.truth + ' ±2%（前几层：'
+        + result.tempo.candidates.slice(0, 4).map((x) => x.bpm).join(', ') + '）')
+    } else {
+      const err = Math.abs(hit.bpm - c.truth) / c.truth
+      if (err > 0.001) problems.push('候选 ' + hit.bpm + ' 误差 ' + (err * 100).toFixed(3) + '%，超过 0.1%')
+    }
+    if (problems.length === 0) {
+      passed++
+      console.log('  ok   ' + c.name + '（' + hit.bpm + '，候选第 '
+        + (result.tempo.candidates.indexOf(hit) + 1) + ' 位）')
+    } else {
+      failed++
+      console.log('  FAIL ' + c.name)
+      for (const p of problems) {
+        console.log('       ' + p)
+        failures.push(c.name + '：' + p)
+      }
+    }
   }
 }
 

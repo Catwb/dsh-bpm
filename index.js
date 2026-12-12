@@ -15,6 +15,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { analyzeTrack, DEFAULT_OPTIONS, resolveInputPath } from './lib/analyze.js'
+import { analyzeHighBpm } from './lib/highbpm.js'
 import { renderReport } from './lib/report.js'
 import { readChart, describeRelation, compareWithChart, referenceBpmFor } from './lib/chart.js'
 import { SUPPORTED_LABEL } from './lib/decode.js'
@@ -121,6 +122,81 @@ function clock(seconds) {
  * @param {object|null} chartCheck
  * @param {string|null} reportError
  */
+/**
+ * 高速曲结果的文本形式。
+ *
+ * 与常规曲最大的不同：这里给的是**候选表**，不是唯一答案。
+ * 音频测出的脉冲频率与谱面设定的 BPM 可以相差整数倍，而纯音频无法判定
+ * 作者想要哪一层（见 lib/highbpm.js 文件头）。所以主行给排第一的候选，
+ * 紧接着把其它层全列出来，并说明需要对照谱面选。
+ */
+export function buildHighBpmText(result) {
+  const lines = []
+  lines.push('## ' + result.file.name)
+
+  if (result.ok !== true || result.chartReady === null || result.chartReady === undefined) {
+    lines.push('')
+    lines.push('**未能测出速度**：' + (result.tempo !== null && result.tempo !== undefined ? result.tempo.note : ''))
+    return lines.join('\n')
+  }
+
+  const ready = result.chartReady
+  lines.push('')
+  lines.push('**BPM ' + ready.bpm + '　offset ' + ready.offsetMs + ' ms**')
+  lines.push('')
+  lines.push('- 倍速读法：×2 = ' + ready.doubledBpm + '，÷2 = ' + ready.halvedBpm)
+  lines.push('- 分析参数：包络 hop ' + result.engine.envelopeHopMs + ' ms，帧 ' + result.engine.frameMs
+    + ' ms，带通 ' + result.engine.bandHz[0] + '–' + result.engine.bandHz[1] + ' Hz')
+  lines.push('- 检出峰 ' + result.engine.peakCount + ' 个（' + result.engine.peakDensityPerSec + ' 个/秒），时长 '
+    + result.audio.durationSec + ' 秒')
+
+  lines.push('')
+  lines.push('### 候选层')
+  lines.push('')
+  lines.push('同一脉冲的整数倍读法。相位集中度 = 峰值落在最优相位 ±1% 内的比例，'
+    + '随机分布时约 0.03；它衡量这一层对得多齐，不代表哪一层是对的。')
+  lines.push('')
+  lines.push('| 关系 | BPM | offset | 相位集中度 |')
+  lines.push('|---|---|---|---|')
+
+  // 按整数倍关系分组，每档取相位集中度最高的那个。
+  //
+  // 不能直接列原始候选：整首算出来的调制峰有 8 个，每个再展开 5 个倍率，
+  // 三十层里混着 2271、3245、2910 这种既非整数比也非音乐关系的值，读者
+  // 无从判断。分组之后每行都是「主读数的几分之几」，才用得上。
+  const relations = [
+    [1, '×1（主读数）'],
+    [2, '×2'],
+    [0.5, '×1/2'],
+    [1.5, '×3/2'],
+    [2 / 3, '×2/3'],
+    [4 / 3, '×4/3'],
+    [0.75, '×3/4'],
+    [3, '×3'],
+  ]
+  const primary = ready.bpm
+  for (const [ratio, label] of relations) {
+    const target = primary * ratio
+    let best = null
+    for (const c of result.tempo.candidates) {
+      if (Math.abs(c.bpm / target - 1) > 0.02) continue
+      if (best === null || c.phaseConcentration > best.phaseConcentration) best = c
+    }
+    if (best === null) continue
+    lines.push('| ' + label + ' | ' + best.bpm + ' | ' + best.offsetMs + ' ms | ' + best.phaseConcentration + ' |')
+  }
+
+  lines.push('')
+  lines.push('> ' + result.tempo.note)
+
+  const timings = result.timings
+  if (timings !== null && timings !== undefined) {
+    lines.push('')
+    lines.push('耗时 ' + timings.totalMs + ' ms（解码 ' + timings.decodeMs + ' ms）')
+  }
+  return lines.join('\n')
+}
+
 export function buildReportText(analysis, reportPath, chartCheck, reportError) {
   const lines = []
   const tempo = analysis.tempo
@@ -488,11 +564,12 @@ export function apply(ctx, config) {
       + 'into the chart file, which this tool returns as a ready-to-use block. Decodes the audio, computes a '
       + 'spectral-flux onset envelope, autocorrelation with parabolic peak refinement, a sliding-window tempo curve, '
       + 'and segment classification. Reports whether the tempo is constant, a harmonic (3:2 / 2:1) variant of one '
-      + 'tempo, or genuinely changes, with the segments and their boundaries. Supports .ogg and .wav only (.mp3 '
-      + 'decoding is not present: the available decoders carry copyleft into the distributed bundle). Always reports '
+      + 'tempo, or genuinely changes, with the segments and their boundaries. Supports ' + SUPPORTED_LABEL + '. '
+      + 'Always reports '
       + 'BOTH octave readings, because a pulse and its double score almost identically and the math cannot choose. '
       + 'An optional ADOFAI chart may be supplied to cross-check phase AFTER the fact; it never enters the measurement, '
-      + 'and it is not needed to start a chart.',
+      + 'and it is not needed to start a chart. For a track faster than roughly 600 BPM use bpm_analyze_highbpm '
+      + 'instead: there a beat is shorter than this tool analysis frame, so its pulse cannot be resolved.',
     parameters: {
       type: 'object',
       properties: {
@@ -682,5 +759,137 @@ export function apply(ctx, config) {
     },
   }), 'dsh-bpm: bpm_analyze tool')
 
+  ctx.effect(() => tools.register({
+    name: 'bpm_analyze_highbpm',
+    description:
+      'Measure the tempo of one HIGH-BPM audio file (roughly 600–4500 BPM, where the main tool cannot resolve '
+      + 'the pulse because a beat is shorter than its analysis frame). Uses a much finer envelope (0.73 ms hop) '
+      + 'and modulation-spectrum estimation instead of autocorrelation. Returns a RANKED CANDIDATE TABLE rather '
+      + 'than one answer: the audio pulse and the BPM written in a chart can differ by an integer factor '
+      + '(x2, x3/2, /2) and nothing in the audio decides which one the chart author meant — pick the layer that '
+      + 'matches your chart, or supply a chart to the regular tool to cross-check. Handles steady tracks only; '
+      + 'for a track whose tempo changes, measure section by section. Does not write an HTML report.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: {
+          type: 'string',
+          description: 'Audio file path, absolute or relative to the session working directory. ' + SUPPORTED_LABEL + ' only.',
+        },
+        windowSec: {
+          type: 'number',
+          description: 'Modulation-spectrum window, seconds. Default 8. Shorter windows follow fast changes but '
+            + 'resolve low tempos worse; at 8 s a 600 BPM pulse gets about eight cycles.',
+        },
+        minBpm: { type: 'number', description: 'Lower bound of the candidate search. Default 600.' },
+        maxBpm: { type: 'number', description: 'Upper bound of the candidate search. Default 4500.' },
+        maxSeconds: { type: 'number', description: 'Analysis ceiling in seconds. Default 1200.' },
+      },
+      required: ['path'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        required: ['ok', 'file', 'audio', 'tempo'],
+        properties: {
+          ok: { type: 'boolean' },
+          file: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              path: { type: 'string' },
+              bytes: { type: 'integer' },
+              format: { type: 'string' },
+            },
+          },
+          audio: {
+            type: 'object',
+            properties: {
+              sampleRate: { type: 'integer' },
+              channels: { type: 'integer' },
+              durationSec: { type: 'number' },
+              truncated: { type: 'boolean' },
+            },
+          },
+          engine: {
+            type: 'object',
+            properties: {
+              kind: { type: 'string' },
+              envelopeHopMs: { type: 'number' },
+              frameMs: { type: 'number' },
+              bandHz: { type: 'array', items: { type: 'number' } },
+              windowSec: { type: 'number' },
+              peakCount: { type: 'integer' },
+              peakDensityPerSec: { type: 'number' },
+            },
+          },
+          tempo: {
+            type: 'object',
+            properties: {
+              verdict: { type: 'string' },
+              bpm: { type: 'number' },
+              offsetMs: { type: 'number' },
+              candidates: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    bpm: { type: 'number' },
+                    relationToPeak: { type: 'string' },
+                    peakBpm: { type: 'number' },
+                    modulationWeight: { type: 'number' },
+                    phaseConcentration: { type: 'number' },
+                    offsetMs: { type: 'number' },
+                  },
+                },
+              },
+              note: { type: 'string' },
+            },
+          },
+          chartReady: {
+            type: 'object',
+            properties: {
+              mode: { type: 'string' },
+              bpm: { type: 'number' },
+              offsetMs: { type: 'number' },
+              doubledBpm: { type: 'number' },
+              halvedBpm: { type: 'number' },
+              note: { type: 'string' },
+            },
+          },
+          timings: {
+            type: 'object',
+            properties: {
+              decodeMs: { type: 'integer' },
+              totalMs: { type: 'integer' },
+            },
+          },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: buildHighBpmText(value) }],
+    },
+    async execute(args, exec) {
+      const input = args !== null && typeof args === 'object' ? args : {}
+      const sessionPath = exec !== undefined && exec !== null && exec.agent !== undefined && exec.agent !== null
+        && exec.agent.session !== undefined && exec.agent.session !== null
+        && exec.agent.session.header !== undefined && exec.agent.session.header !== null
+        ? exec.agent.session.header.cwd
+        : undefined
+
+      const inputPath = resolveInputPath(input.path, sessionPath)
+      const result = await analyzeHighBpm(inputPath, {
+        windowSec: typeof input.windowSec === 'number' ? input.windowSec : undefined,
+        minBpm: typeof input.minBpm === 'number' ? input.minBpm : undefined,
+        maxBpm: typeof input.maxBpm === 'number' ? input.maxBpm : undefined,
+        maxSeconds: typeof input.maxSeconds === 'number' ? input.maxSeconds : undefined,
+      })
+
+      // 曲线只对绘图有用，模型读它没有意义，省掉这些 token
+      const { series, ...rest } = result
+      return rest
+    },
+  }), 'dsh-bpm: bpm_analyze_highbpm tool')
+
   console.log('dsh-bpm: bpm_analyze registered (supported: ' + SUPPORTED_LABEL + ')')
+  console.log('dsh-bpm: bpm_analyze_highbpm registered')
 }

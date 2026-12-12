@@ -14,6 +14,7 @@ An audio tempo and beat analysis plugin for DeepSeek Harness. It measures an aud
 - **Explainable Confidence Rating**: Combines main-tempo coverage, grid alignment ratio, and timing accuracy (`p85`) into a `high` / `medium` / `low` confidence assessment with explicit reasons — flagging uncertain signals instead of emitting false precision.
 - **Standalone Offline HTML Report**: Writes a single self-contained HTML file with embedded JSON data and interactive SVG charts (stepped tempo curve synced with audio waveform, window zoom/pan, raw sliding-window overlay, and ×2 toggle) requiring no network access.
 - **Optional Post-Hoc Chart Verification**: Accepts an existing `.adofai` chart to cross-check BPM relation and phase difference after analysis. Chart values never enter tempo or phase computation.
+- **High-BPM Engine** (`bpm_analyze_highbpm`): for tracks around 600–4500 BPM, where a beat is shorter than the regular engine's analysis frame and autocorrelation cannot separate it. Uses a 0.73 ms envelope hop and modulation-spectrum estimation; a 148-second track takes about 4 seconds. It returns a **candidate layer table** rather than one answer — see "High-BPM tracks" below.
 
 ---
 
@@ -81,6 +82,30 @@ bpm_analyze path="D:\Music\track.ogg"
 In charting, BPM is a **grid-spacing parameter** (`tile duration = 60 / BPM` seconds) rather than a single absolute claim about perceived speed. The same audio pulse can be charted on a 90, 135, or 180 BPM grid without changing the audio itself — only the tile granularity and rhythmic grouping change.
 
 Each row in the tempo-layer table represents one valid harmonic grid for the same pulse. **Every row's `offset` is measured independently for that specific grid**; switching BPM requires using the corresponding `offset` from that row.
+
+---
+
+## High-BPM tracks (roughly above 600 BPM)
+
+The regular engine's envelope hop is 5.8 ms, while one beat at 2024 BPM lasts 29.6 ms — the frame cannot hold a beat and autocorrelation cannot separate it. Use `bpm_analyze_highbpm`: hop drops to 0.73 ms and tempo comes from the modulation spectrum.
+
+It returns a **candidate layer table**, not a single answer:
+
+```markdown
+**BPM 2021.14　offset 13.4 ms**
+
+| Relation | BPM | offset | Phase concentration |
+|---|---|---|---|
+| ×1 (main reading) | 2021.14 | 13.4 ms | 0.045 |
+| ×1/2 | 1010.52 | 30.6 ms | 0.015 |
+| ×3/4 | 1509.07 | 1.3 ms | 0.012 |
+```
+
+The reason: audio measures a **pulse frequency**, while a chart holds the **BPM its author chose**, and the two can differ by an integer factor. A chart written at 2021 whose drums are arranged in triplets reads as 3031. Both readings exist; neither is "more correct" — not until you check the chart.
+
+Across four test tracks (2021–2024) the correct layer was measured to **0.000%–0.022%**, but the top candidate was sometimes the ×2 layer (2023 ranked 5th, 2024 3rd). That is layer ambiguity, not loss of precision.
+
+**Steady tracks only.** A ramp needs section-by-section measurement: across a 15× sweep (130 → 2024) no single window length covers both ends, and the sliding curve was measured jumping between 100 and 3500.
 
 ---
 
