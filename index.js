@@ -153,8 +153,29 @@ export function buildHighBpmText(result) {
   lines.push('')
   lines.push('### 候选层')
   lines.push('')
-  lines.push('同一脉冲的整数倍读法。相位集中度 = 峰值落在最优相位 ±1% 内的比例，'
-    + '随机分布时约 0.03；它衡量这一层对得多齐，不代表哪一层是对的。')
+  lines.push('相位集中度 = 峰值落在最优相位 ±1% 内的比例，随机分布时约 0.03。'
+    + '它衡量这一层对得多齐，**不代表哪一层是对的**。')
+
+  // 第一层：按绝对速度区间分档。
+  //
+  // 避免整段速度范围被藏掉：Seedbean 那首真值 1380 排第十三位，主候选是 2464，
+  // 而 1380/2464 = 0.56 不属于任何整数倍档，光看第二张表会以为它不存在。
+  const byScale = Array.isArray(result.tempo.candidatesByScale) ? result.tempo.candidatesByScale : []
+  if (byScale.length > 0) {
+    lines.push('')
+    lines.push('**按速度区间**（每档列证据最强的两层）')
+    lines.push('')
+    lines.push('| 区间 BPM | 候选 | offset | 相位集中度 |')
+    lines.push('|---|---|---|---|')
+    for (const c of byScale) {
+      lines.push('| ' + c.rangeLowBpm + '–' + c.rangeHighBpm + ' | ' + c.bpm
+        + ' | ' + c.offsetMs + ' ms | ' + c.phaseConcentration + ' |')
+    }
+  }
+
+  // 第二层：相对主候选的整数倍关系
+  lines.push('')
+  lines.push('**相对主读数的整数倍**')
   lines.push('')
   lines.push('| 关系 | BPM | offset | 相位集中度 |')
   lines.push('|---|---|---|---|')
