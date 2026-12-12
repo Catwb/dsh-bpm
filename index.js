@@ -16,6 +16,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { analyzeTrack, DEFAULT_OPTIONS, resolveInputPath } from './lib/analyze.js'
 import { analyzeHighBpm } from './lib/highbpm.js'
+import { probeTempo } from './lib/probe.js'
 import { renderReport } from './lib/report.js'
 import { readChart, describeRelation, compareWithChart, referenceBpmFor } from './lib/chart.js'
 import { SUPPORTED_LABEL } from './lib/decode.js'
@@ -130,6 +131,36 @@ function clock(seconds) {
  * 作者想要哪一层（见 lib/highbpm.js 文件头）。所以主行给排第一的候选，
  * 紧接着把其它层全列出来，并说明需要对照谱面选。
  */
+/**
+ * 前置探针的文本形式。
+ *
+ * 只回答「该用哪个工具」，所以正文极短：一句建议、一句依据、一句免责。
+ * 不列候选、不给 BPM——中频主峰常常是真值的整数倍，列出来只会让人误当答案。
+ */
+export function buildProbeText(result) {
+  const lines = []
+  lines.push('## ' + result.file.name)
+  lines.push('')
+
+  if (result.advice.tool === null) {
+    lines.push('**无法判断**：' + result.advice.reason)
+    return lines.join('\n')
+  }
+
+  const label = result.advice.tool === 'bpm_analyze_highbpm'
+    ? 'bpm_analyze_highbpm（高速引擎，0.73 ms 包络 + 调制谱）'
+    : 'bpm_analyze（常规引擎，完整报告 + HTML）'
+  lines.push('**建议用 ' + label + '**')
+  lines.push('')
+  lines.push('- 依据：' + result.advice.reason)
+  lines.push('- 中频主峰 ' + result.probe.midTopBpm + ' BPM（判据阈值 ' + result.probe.thresholdBpm + ' BPM）'
+    + (result.advice.confidence === 'borderline' ? '，**接近阈值，判断不把握**' : ''))
+  lines.push('- 时长 ' + result.audio.durationSec + ' 秒，探针耗时 ' + result.timings.totalMs + ' ms')
+  lines.push('')
+  lines.push('> ' + result.advice.caveat)
+  return lines.join('\n')
+}
+
 export function buildHighBpmText(result) {
   const lines = []
   lines.push('## ' + result.file.name)
@@ -911,6 +942,111 @@ export function apply(ctx, config) {
     },
   }), 'dsh-bpm: bpm_analyze_highbpm tool')
 
+  ctx.effect(() => tools.register({
+    name: 'bpm_probe',
+    description:
+      'Decide which tempo tool fits one audio file, in a few seconds, without producing a chart value. '
+      + 'Runs a 180–4000 Hz mid-band modulation spectrum over the whole track and reads the strongest peak: '
+      + 'below 800 BPM it advises bpm_analyze, at or above it advises bpm_analyze_highbpm. Use this FIRST when '
+      + 'you do not already know whether a track is a high-BPM track — a filename like Hello (BPM) 2024 is a '
+      + 'hint, but many high-BPM tracks carry no hint at all and the regular tool will still return a confident '
+      + 'wrong answer. Returns only a recommendation and its basis: no BPM, no offset, no report. The mid-band '
+      + 'peak is often an integer multiple of the real tempo, so it must not be read as a BPM.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: {
+          type: 'string',
+          description: 'Audio file path, absolute or relative to the session working directory. ' + SUPPORTED_LABEL + ' only.',
+        },
+        maxSeconds: {
+          type: 'number',
+          description: 'Analysis ceiling in seconds. Default 1200. Truncation is reported and makes the advice '
+            + 'less reliable, so only lower this for a file you know is short.',
+        },
+      },
+      required: ['path'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        required: ['ok', 'file', 'audio', 'probe', 'advice'],
+        properties: {
+          ok: { type: 'boolean' },
+          file: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              path: { type: 'string' },
+              bytes: { type: 'integer' },
+              format: { type: 'string' },
+            },
+          },
+          audio: {
+            type: 'object',
+            properties: {
+              sampleRate: { type: 'integer' },
+              channels: { type: 'integer' },
+              durationSec: { type: 'number' },
+              truncated: { type: 'boolean' },
+            },
+          },
+          probe: {
+            type: 'object',
+            properties: {
+              signal: { type: 'string' },
+              envelopeHopMs: { type: 'number' },
+              midTopBpm: { type: 'number' },
+              midCandidates: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    bpm: { type: 'number' },
+                    weight: { type: 'number' },
+                  },
+                },
+              },
+              thresholdBpm: { type: 'number' },
+              borderlineRange: { type: 'array', items: { type: 'number' } },
+              analysedMs: { type: 'integer' },
+            },
+          },
+          advice: {
+            type: 'object',
+            properties: {
+              tool: { type: 'string' },
+              confidence: { type: 'string' },
+              reason: { type: 'string' },
+              caveat: { type: 'string' },
+            },
+          },
+          timings: {
+            type: 'object',
+            properties: {
+              totalMs: { type: 'integer' },
+            },
+          },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: buildProbeText(value) }],
+    },
+    async execute(args, exec) {
+      const input = args !== null && typeof args === 'object' ? args : {}
+      const sessionPath = exec !== undefined && exec !== null && exec.agent !== undefined && exec.agent !== null
+        && exec.agent.session !== undefined && exec.agent.session !== null
+        && exec.agent.session.header !== undefined && exec.agent.session.header !== null
+        ? exec.agent.session.header.cwd
+        : undefined
+
+      const inputPath = resolveInputPath(input.path, sessionPath)
+      return probeTempo(inputPath, {
+        maxSeconds: typeof input.maxSeconds === 'number' ? input.maxSeconds : undefined,
+      })
+    },
+  }), 'dsh-bpm: bpm_probe tool')
+
   console.log('dsh-bpm: bpm_analyze registered (supported: ' + SUPPORTED_LABEL + ')')
   console.log('dsh-bpm: bpm_analyze_highbpm registered')
+  console.log('dsh-bpm: bpm_probe registered')
 }

@@ -19,6 +19,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { analyzeTrack } from '../lib/analyze.js'
 import { analyzeHighBpm } from '../lib/highbpm.js'
+import { probeTempo } from '../lib/probe.js'
 import { renderReport } from '../lib/report.js'
 import { buildToolResult } from '../index.js'
 
@@ -372,6 +373,53 @@ if (highAvailable.length === 0) {
         console.log('       ' + p)
         failures.push(c.name + '：' + p)
       }
+    }
+  }
+}
+
+// ---------- 前置探针（可选）----------
+//
+// 探针只回答「该用哪个工具」，所以验的是建议对不对，不是 BPM 准不准。
+// 一条常规曲、一条高速曲，各验一个方向——两边都错才说明判据崩了。
+
+const probeCases = []
+if (samplesRoot !== '') {
+  const untilDebut = path.join(samplesRoot, 'Assertive _ Kasane Teto - Until Debut! (feat_ Kasane Teto).ogg')
+  if (fs.existsSync(untilDebut)) {
+    probeCases.push({ name: '探针：Until Debut 应判常规', file: untilDebut, expect: 'bpm_analyze' })
+  }
+}
+if (fs.existsSync(highRoot)) {
+  const first = path.join(highRoot, '2021.mp3')
+  if (fs.existsSync(first)) {
+    probeCases.push({ name: '探针：2021 应判高速', file: first, expect: 'bpm_analyze_highbpm' })
+  }
+}
+
+if (probeCases.length === 0) {
+  console.log('')
+  console.log('前置探针：跳过（没有可用样本）')
+} else {
+  console.log('')
+  console.log('前置探针（' + probeCases.length + ' 首）')
+  for (const c of probeCases) {
+    let result
+    try {
+      result = await probeTempo(c.file)
+    } catch (error) {
+      failed++
+      console.log('  FAIL ' + c.name + '（抛错：' + (error && error.message) + '）')
+      continue
+    }
+    if (result.advice.tool === c.expect) {
+      passed++
+      console.log('  ok   ' + c.name + '（中频第一 ' + result.probe.midTopBpm + '，'
+        + result.advice.confidence + '）')
+    } else {
+      failed++
+      console.log('  FAIL ' + c.name + '：期望 ' + c.expect + '，实际 ' + result.advice.tool
+        + '（中频第一 ' + result.probe.midTopBpm + '）')
+      failures.push(c.name + '：建议 ' + result.advice.tool + '，期望 ' + c.expect)
     }
   }
 }
