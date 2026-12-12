@@ -96,9 +96,10 @@ function makeRamp(startBpm, endBpm, seconds) {
   return writeWav(path.join(tmpDir, 'ramp.wav'), samples)
 }
 
-function makeMixed() {
-  const total = 90
-  const steadyUntil = 40
+// 文件名必须跟着参数走。写死成 'mixed.wav' 时第二首会覆盖第一首，而调用方拿到
+// 的是路径字符串——两条用例就都去分析后写的那首了（实测过：140→220 的用例
+// 报出 166.05，那是因为它分析的是别人生成的音频）。
+function makeMixed(name, steadyUntil = 40, total = 90, endBpm = 220) {
   const samples = new Float32Array(SR * total)
   let t = 1.0
   while (t < steadyUntil) {
@@ -112,9 +113,9 @@ function makeMixed() {
   while (t < total - 1) {
     const progress = (t - steadyUntil) / (total - 1 - steadyUntil)
     click(samples, t, 0.7)
-    t += 60 / (140 + 80 * progress)
+    t += 60 / (140 + (endBpm - 140) * progress)
   }
-  return writeWav(path.join(tmpDir, 'mixed.wav'), samples)
+  return writeWav(path.join(tmpDir, name + '.wav'), samples)
 }
 
 // ---------- 断言 ----------
@@ -199,7 +200,14 @@ console.log('生成合成音频…')
 const steady120 = makeSteady(120, 60)
 const steady220 = makeSteady(220, 40)
 const ramp = makeRamp(120, 172, 90)
-const mixed = makeMixed()
+const mixed = makeMixed('mixed')
+// 20 秒的稳定段：12 秒窗口下整窗落入的窗口中心只跨 10 秒，若用中心距当段长
+// 会低于 12 秒下限被整段丢掉，整首歌报成「连续变速」。
+//
+// 终点必须落在 165–180 这一带。跨度太小时（140→160）稳定段的窗口恰好跨满 12 秒，
+// 本来就过线；太大时（190 以上）曲线跨度超过中位数的 25%，会触发减半窗口的自适应
+// 重测，12 秒窗口的问题就被绕开了。实测这条带以外都测不到这个 bug。
+const shortPlateau = makeMixed('short-plateau', 20, 70, 170)
 console.log('')
 
 console.log('合成音（必跑）')
@@ -247,6 +255,18 @@ await check('复合曲（140 恒速 + 140->220）', mixed, [
     const rampSection = r.chartReady.sections.find((s) => s.kind === 'ramp')
     if (!rampSection) return '缺少渐变段'
     return near(rampSection.endBpm, 220, 12, '渐变段终点 BPM')
+  },
+])
+
+await check('复合曲（稳定 20s + 140->220，短平台）', shortPlateau, [
+  (r) => equals(r.tempo.verdict, 'mixed', 'verdict'),
+  (r) => {
+    const steady = (r.chartReady.sections || []).find((s) => s.kind === 'steady')
+    return steady ? near(steady.bpm, 140, 3, '短平台 BPM') : '短平台被整段丢弃'
+  },
+  (r) => {
+    const rampSection = (r.chartReady.sections || []).find((s) => s.kind === 'ramp')
+    return rampSection ? null : '缺少渐变段'
   },
 ])
 
