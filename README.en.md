@@ -86,7 +86,7 @@ Each row in the tempo-layer table represents one valid harmonic grid for the sam
 
 ## Known Limitations
 
-- **Supported Formats**: Decodes `.ogg`, `.oga`, and `.wav` only. For `.mp3` files, convert to lossless **`.wav`** before analysis rather than re-encoding to `.ogg`, which introduces a second lossy pass and degrades high-frequency transients.
+- **Supported Formats**: Decodes `.ogg`, `.oga`, `.wav`, and `.mp3`. The mp3 path is lossy at the source, so transient detail is already reduced: measured on the same track, BPM and offset matched the lossless copy exactly while the hit-deviation p85 rose slightly (Cheerio!: 21.7 ms lossless, 22.1 ms mp3). Prefer `.wav` when you have it.
 - **Minimum Segment Duration**: Only tempo segments lasting `≥ 15 seconds` and spanning `≥ 4 analysis windows` are retained; shorter fluctuations are filtered out to prevent false positives.
 - **Gradual Tempo Changes**: *Accelerando* / *ritardando* are reported as a continuous drift with a start tempo, end tempo, and rate of change, but **no single usable BPM** — such a track has none. Detection relies on how well the curve fits a straight line (R²); step changes fit poorly and are not misreported as drifts.
 - **Fast Drift**: The default 12-second window is coarse for drifts of roughly +1 BPM per second, so it is re-measured at 6 seconds when a sustained drift is detected, then robustly fitted (Theil-Sen) on the middle section and extrapolated to both ends. Known case `BPM = BPM + 1` (100 → 300) resolves to **100.5 → 297.2**, with a rate error of 0.1%. Extrapolated values still depend on which pulse layer is chosen; the absolute scale needs human calibration.
