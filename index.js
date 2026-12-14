@@ -172,10 +172,22 @@ export function buildHighBpmText(result) {
   }
 
   const ready = result.chartReady
+  const secs = Array.isArray(result.tempo.sections) ? result.tempo.sections : []
+  const isMulti = ready.mode === 'multi-tempo' && secs.length > 1
+
   lines.push('')
-  lines.push('**BPM ' + ready.bpm + '　offset ' + ready.offsetMs + ' ms**')
-  lines.push('')
-  lines.push('- 倍速读法：×2 = ' + ready.doubledBpm + '，÷2 = ' + ready.halvedBpm)
+  if (isMulti) {
+    // 多段时没有「整曲 BPM」，硬填一个都是误导。主行只报结构。
+    const covered = secs.reduce((a, s) => a + s.durationSec, 0)
+    lines.push('**多段变速：' + secs.length + ' 段，覆盖 '
+      + Math.round((covered / result.audio.durationSec) * 100) + '%**')
+    lines.push('')
+    lines.push('- 每段的速度只对那一段有效；本工具不把多段合成为一个整曲 BPM')
+  } else {
+    lines.push('**BPM ' + ready.bpm + '　offset ' + ready.offsetMs + ' ms**')
+    lines.push('')
+    lines.push('- 倍速读法：×2 = ' + ready.doubledBpm + '，÷2 = ' + ready.halvedBpm)
+  }
   lines.push('- 分析参数：包络 hop ' + result.engine.envelopeHopMs + ' ms，帧 ' + result.engine.frameMs
     + ' ms，带通 ' + result.engine.bandHz[0] + '–' + result.engine.bandHz[1] + ' Hz')
   lines.push('- 检出峰 ' + result.engine.peakCount + ' 个（' + result.engine.peakDensityPerSec + ' 个/秒），时长 '
@@ -192,7 +204,7 @@ export function buildHighBpmText(result) {
   // 实测每段的主值常常是半速层（2023 报 992、2024 报 1012，都是真值的一半），
   // 而正确层就躺在该段自己的候选里。所以这里必须把候选层一起列出来，
   // 否则读者会以为主值就是答案。
-  const sections = Array.isArray(result.tempo.sections) ? result.tempo.sections : []
+  const sections = secs
   if (sections.length > 1) {
     const mmss = (v) => {
       const total = Math.round(v)
@@ -260,7 +272,8 @@ export function buildHighBpmText(result) {
     [3, '×3'],
   ]
   const primary = ready.bpm
-  for (const [ratio, label] of relations) {
+  // 多段时没有「主读数」，整数倍关系表失去基准，直接跳过
+  if (!isMulti) for (const [ratio, label] of relations) {
     const target = primary * ratio
     let best = null
     for (const c of result.tempo.candidates) {
