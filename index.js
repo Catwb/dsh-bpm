@@ -217,14 +217,15 @@ export function buildHighBpmText(result) {
     lines.push('段边界来自连续稳定跟踪，可信；**主值只是能量最强的那一层，不一定等于谱面 BPM**——'
       + '对照候选层挑。标注「同脉冲」的相邻段，差异可能只是拍层切换。')
     lines.push('')
-    lines.push('| 起 | 止 | 时长 | 主值 | 该段的候选层 |')
-    lines.push('|---|---|---|---|---|')
+    lines.push('| 起 | 止 | 时长 | 主值 | offset | 该段的候选层 |')
+    lines.push('|---|---|---|---|---|---|')
     for (const s of sections.slice(0, 12)) {
       const cands = Array.isArray(s.candidates) && s.candidates.length > 0
         ? s.candidates.slice(0, 4).map((c) => c.bpm + '(' + c.hitRate + ')').join('　')
         : '—'
       lines.push('| ' + mmss(s.startSec) + ' | ' + mmss(s.endSec) + ' | ' + s.durationSec + 's | '
-        + s.bpm + (s.samePulseAsPrev === true ? ' ⇄' : '') + ' | ' + cands + ' |')
+        + s.bpm + (s.samePulseAsPrev === true ? ' ⇄' : '') + ' | '
+        + (s.offsetMs === null || s.offsetMs === undefined ? '—' : s.offsetMs + ' ms') + ' | ' + cands + ' |')
     }
     if (sections.length > 12) {
       lines.push('')
