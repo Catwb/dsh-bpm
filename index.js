@@ -866,8 +866,10 @@ export function apply(ctx, config) {
       + 'and modulation-spectrum estimation instead of autocorrelation. Returns a RANKED CANDIDATE TABLE rather '
       + 'than one answer: the audio pulse and the BPM written in a chart can differ by an integer factor '
       + '(x2, x3/2, /2) and nothing in the audio decides which one the chart author meant — pick the layer that '
-      + 'matches your chart, or supply a chart to the regular tool to cross-check. Handles steady tracks only; '
-      + 'for a track whose tempo changes, measure section by section. Does not write an HTML report.',
+      + 'matches your chart, or supply a chart to the regular tool to cross-check. Also reports continuous '
+      + 'steady stretches as tempo.sections: a steady track comes back with one section (or none, when no layer '
+      + 'dominates), a compound track with several, and each section carries its own offset and candidate layers. '
+      + 'It does not judge whether a section is internally ramping. Does not write an HTML report.',
     parameters: {
       type: 'object',
       properties: {

@@ -247,6 +247,10 @@ await check('连续渐变 120 -> 172', ramp, [
 
 await check('复合曲（140 恒速 + 140->220）', mixed, [
   (r) => equals(r.tempo.verdict, 'mixed', 'verdict'),
+  // 复合曲虽然没有单一 BPM，但首段 offset 是能算的，制谱者需要它
+  (r) => (typeof r.chartReady.offsetMs === 'number'
+    ? null
+    : '复合曲应给出首段 offset，实际 ' + r.chartReady.offsetMs),
   (r) => equals(r.chartReady.sections.length, 2, '结构段数'),
   (r) => {
     const steady = r.chartReady.sections.find((s) => s.kind === 'steady')
