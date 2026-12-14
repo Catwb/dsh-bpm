@@ -325,12 +325,17 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
         ? drift.startBpm + ' → ' + drift.endBpm
         : '—'
     } else if (ready.mode === 'mixed-tempo') {
-      // A compound track has no single headline number; show the first section,
-      // which is what a chart starts on, and let the table carry the rest.
-      const first = Array.isArray(ready.sections) && ready.sections.length > 0 ? ready.sections[0] : null
-      headlineBpm = first === null
-        ? '—'
-        : (first.kind === 'steady' ? first.bpm : first.startBpm + ' → ' + first.endBpm)
+      if (typeof ready.bpm === 'number' && ready.bpm > 0) {
+        // 稳态段占优：主稳态的 BPM 可以直接当头条。
+        headlineBpm = formatBpm(ready.suggestion, ready.bpm)
+      } else {
+        // A compound track has no single headline number; show the first section,
+        // which is what a chart starts on, and let the table carry the rest.
+        const first = Array.isArray(ready.sections) && ready.sections.length > 0 ? ready.sections[0] : null
+        headlineBpm = first === null
+          ? '—'
+          : (first.kind === 'steady' ? first.bpm : first.startBpm + ' → ' + first.endBpm)
+      }
     } else {
       // Variable tempo has no "best aligned layer" to pick, so the headline uses
       // the doubled reading — the value the music is actually played at (a track
@@ -429,6 +434,12 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
     }
   }
 
+  if (ready !== null && ready !== undefined
+    && ready.doubleTimeHint !== null && ready.doubleTimeHint !== undefined) {
+    lines.push('')
+    lines.push('- ' + ready.doubleTimeHint.note)
+  }
+
   // A steady track does not need a six-row table whose every row carries the same
   // number: that is noise shaped like evidence. It collapses to one line.
   if (ready !== null && ready !== undefined && ready.mode === 'mixed-tempo') {
@@ -451,8 +462,12 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
         }
       }
       lines.push('')
-      lines.push('每段的速度只对该段有效，跨段平均会得到一个两段都不成立的值；'
-        + '渐变段内仍需按时间点逐步设速。')
+      if (typeof ready.bpm === 'number' && ready.bpm > 0) {
+        lines.push(ready.note)
+      } else {
+        lines.push('每段的速度只对该段有效，跨段平均会得到一个两段都不成立的值；'
+          + '渐变段内仍需按时间点逐步设速。')
+      }
 
       // The ramp inside a compound track needs the same timetable a whole-track
       // ramp gets; a boundary followed by "144 → 212" leaves the middle blank.
@@ -799,6 +814,18 @@ export function apply(ctx, config) {
               suggestion: { type: 'object' },
               suggestionDoubled: { type: 'object' },
               segments: { type: 'array', items: { type: 'object' } },
+              doubleTimeHint: {
+                type: 'object',
+                properties: {
+                  bpm: { type: 'number' },
+                  candidateBpm: { type: 'number' },
+                  candidateScore: { type: 'number' },
+                  mainCandidateScore: { type: 'number' },
+                  range: { type: 'array', items: { type: 'number' } },
+                  alreadyRecommended: { type: 'boolean' },
+                  note: { type: 'string' },
+                },
+              },
             },
           },
           confidence: {

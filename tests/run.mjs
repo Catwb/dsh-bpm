@@ -22,6 +22,7 @@ import { analyzeHighBpm } from '../lib/highbpm.js'
 import { probeTempo } from '../lib/probe.js'
 import { renderReport } from '../lib/report.js'
 import { buildToolResult } from '../index.js'
+import { collapseFalseRamps } from '../lib/dsp.js'
 
 const SR = 44100
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-bpm-test-'))
@@ -120,6 +121,49 @@ function makeMixed(name, steadyUntil = 40, total = 90, endBpm = 220) {
   return writeWav(path.join(tmpDir, name + '.wav'), samples)
 }
 
+// ---------- 假 ramp 折叠（纯函数，不依赖音频）----------
+{
+  // 形态取自 Sad Machine (Darren Styles & Gammer Remix) 1:20–1:56 的实测：
+  // 87 恒速中夹着一段 116.1（= 86.95 × 4/3）的三连音平台，12 秒窗把它抹成
+  // 一升一降两段 ramp。折叠应还原为一段 86.95 的稳态。
+  const mockSections = (afterBpm = 86.93) => [
+    { kind: 'steady', startSec: 6, endSec: 32, durationSec: 26, bpm: 86.97 },
+    { kind: 'ramp', startSec: 80.1, endSec: 94.1, durationSec: 14, startBpm: 86.66, endBpm: 121.9, direction: 'accelerando', fitR2: 0.935 },
+    { kind: 'ramp', startSec: 102.1, endSec: 116.2, durationSec: 14, startBpm: 121.58, endBpm: 86.92, direction: 'ritardando', fitR2: 0.932 },
+    { kind: 'steady', startSec: 118.2, endSec: 156.2, durationSec: 38, bpm: afterBpm },
+    { kind: 'steady', startSec: 190.3, endSec: 316.4, durationSec: 126.2, bpm: 86.94 },
+  ]
+  const plateau = (value) => {
+    const pts = []
+    for (let t = 80.1; t <= 116.3; t += 2) pts.push({ t, bpm: t >= 88 && t <= 108.1 ? value : 86.9 })
+    return pts
+  }
+  const problems = []
+  const collapsed = collapseFalseRamps(mockSections(), plateau(116.1))
+  const merged = collapsed.find((s) => s.mergedFromRamps === true)
+  if (collapsed.length !== 4) problems.push('折叠后应有 4 段，实际 ' + collapsed.length)
+  if (collapsed.some((s) => s.kind === 'ramp')) problems.push('4/3 平台应被折叠，不应再有 ramp 段')
+  if (merged === undefined) problems.push('缺少合并出的稳态段')
+  else {
+    if (merged.startSec !== 80.1 || merged.endSec !== 116.2) problems.push('合并段区间应为 80.1–116.2，实际 ' + merged.startSec + '–' + merged.endSec)
+    if (Math.abs(merged.bpm - 86.95) > 0.1) problems.push('合并段 bpm 应为 86.95 附近，实际 ' + merged.bpm)
+  }
+  const threeHalves = collapseFalseRamps(mockSections(), plateau(130.4))
+  if (threeHalves.some((s) => s.kind === 'ramp')) problems.push('3/2 倍平台（130.4）应被折叠')
+  const notHarmonic = collapseFalseRamps(mockSections(), plateau(100))
+  if (!notHarmonic.some((s) => s.kind === 'ramp')) problems.push('峰值 100 不在 4/3、3/2 附近，不应折叠')
+  const differentSpeed = collapseFalseRamps(mockSections(95), plateau(116.1))
+  if (!differentSpeed.some((s) => s.kind === 'ramp')) problems.push('前后稳态不同速（86.97 / 95）时不应折叠')
+  if (problems.length === 0) {
+    passed++
+    console.log('  ok   假 ramp 折叠（4/3、3/2、非谐波、异速）')
+  } else {
+    failed++
+    console.log('  FAIL 假 ramp 折叠')
+    for (const p of problems) { console.log('       ' + p); failures.push('假 ramp 折叠：' + p) }
+  }
+}
+
 // ---------- 断言 ----------
 
 function near(actual, expected, tolerance, label) {
@@ -203,6 +247,8 @@ const steady120 = makeSteady(120, 60)
 const steady220 = makeSteady(220, 40)
 const ramp = makeRamp(120, 172, 90)
 const mixed = makeMixed('mixed')
+// 稳态占优的复合曲：140 恒速 70 秒 + 30 秒渐变，稳态段占 60%（≥55% 门槛）。
+const dominantMixed = makeMixed('dominant-mixed', 70, 100, 220)
 // 20 秒的稳定段：12 秒窗口下整窗落入的窗口中心只跨 10 秒，若用中心距当段长
 // 会低于 12 秒下限被整段丢掉，整首歌报成「连续变速」。
 //
@@ -247,6 +293,9 @@ await check('连续渐变 120 -> 172', ramp, [
 
 await check('复合曲（140 恒速 + 140->220）', mixed, [
   (r) => equals(r.tempo.verdict, 'mixed', 'verdict'),
+  // 稳态只占 44%（<55%）：没有能代表整曲的主速度，mainBpm 保持 null
+  (r) => equals(r.tempo.mainBpm, null, '稳态占比不足时 mainBpm 应为 null'),
+  (r) => equals(r.chartReady.bpm, null, '稳态占比不足时 chartReady.bpm 应为 null'),
   // 复合曲虽然没有单一 BPM，但首段 offset 是能算的，制谱者需要它
   (r) => (typeof r.chartReady.offsetMs === 'number'
     ? null
@@ -262,6 +311,18 @@ await check('复合曲（140 恒速 + 140->220）', mixed, [
     if (!rampSection) return '缺少渐变段'
     return near(rampSection.endBpm, 220, 12, '渐变段终点 BPM')
   },
+])
+
+await check('复合曲稳态占优（140 恒速 70s + 30s 渐变）', dominantMixed, [
+  (r) => equals(r.tempo.verdict, 'mixed', 'verdict'),
+  (r) => near(r.tempo.mainBpm, 140, 3, '主稳态 BPM'),
+  (r) => (r.tempo.mainCoverage >= 0.55 ? null : '稳态占比应 ≥0.55，实际 ' + r.tempo.mainCoverage),
+  (r) => near(r.chartReady.bpm, 140, 3, 'chartReady.bpm'),
+  (r) => (typeof r.chartReady.offsetMs === 'number' ? null : 'chartReady.offsetMs 应为数字，实际 ' + r.chartReady.offsetMs),
+  (r) => equals(r.phase && r.phase.scope, 'dominant-steady', 'phase.scope'),
+  (r) => (typeof (r.phase && r.phase.phaseSec) === 'number' ? null : 'phase.phaseSec 应为数字'),
+  (r) => near(r.phase && r.phase.bpm, 140, 3, 'phase.bpm'),
+  (r) => equals(r.chartReady.sections && r.chartReady.sections.length, 2, '结构段数仍为 2'),
 ])
 
 await check('复合曲（稳定 20s + 140->220，短平台）', shortPlateau, [
@@ -287,6 +348,11 @@ const realCases = [
       (r) => near(r.chartReady.bpm, 175, 0.5, '推荐 BPM'),
       (r) => near(r.chartReady.offsetMs, 103, 6, 'offset'),
       (r) => near(r.phase.hitQuality.allBands.p85Ms, 5.1, 2, 'p85'),
+      (r) => (r.chartReady.doubleTimeHint === undefined || r.chartReady.doubleTimeHint === null
+        ? '缺少常用倍频提示'
+        : near(r.chartReady.doubleTimeHint.bpm, 175.06, 1, '常用倍频 bpm')),
+      (r) => (r.chartReady.doubleTimeHint !== undefined && r.chartReady.doubleTimeHint.alreadyRecommended === true
+        ? null : '推荐层 175 应标为已落在常用倍频上'),
     ],
   },
   {
@@ -295,6 +361,8 @@ const realCases = [
     probes: [
       (r) => near(r.chartReady.bpm, 128, 1, '推荐 BPM'),
       (r) => (r.confidence.level === 'high' ? null : '置信度应为 high'),
+      (r) => (r.chartReady.doubleTimeHint === undefined
+        ? null : '128 BPM 的 ×2 = 256 不在 120–190，不应有倍频提示'),
     ],
   },
   {
