@@ -7,10 +7,11 @@ import { analyzeHighBpm } from '../lib/highbpm.js'
 import { buildHighBpmText } from '../index.js'
 
 const file = process.argv[2]
+const minBpm = process.argv[3] === undefined ? undefined : Number(process.argv[3])
 if (!file) {
-  console.error('用法: node tools/dump-highbpm.mjs <音频路径>')
+  console.error('用法: node tools/dump-highbpm.mjs <音频路径> [minBpm]')
   process.exit(1)
 }
 
-const result = await analyzeHighBpm(file)
+const result = await analyzeHighBpm(file, minBpm === undefined ? {} : { minBpm })
 console.log(buildHighBpmText(result))
