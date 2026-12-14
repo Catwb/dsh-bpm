@@ -187,6 +187,39 @@ export function buildHighBpmText(result) {
   lines.push('相位集中度 = 峰值落在最优相位 ±1% 内的比例，随机分布时约 0.03。'
     + '它衡量这一层对得多齐，**不代表哪一层是对的**。')
 
+  // 分段：段边界可信，段内是哪一层不可信。
+  //
+  // 实测每段的主值常常是半速层（2023 报 992、2024 报 1012，都是真值的一半），
+  // 而正确层就躺在该段自己的候选里。所以这里必须把候选层一起列出来，
+  // 否则读者会以为主值就是答案。
+  const sections = Array.isArray(result.tempo.sections) ? result.tempo.sections : []
+  if (sections.length > 1) {
+    const mmss = (v) => {
+      const total = Math.round(v)
+      return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0')
+    }
+    lines.push('')
+    lines.push('### 分段（' + sections.length + ' 段，覆盖 '
+      + Math.round((result.tempo.sectionCoverage ?? 0) * 100) + '%）')
+    lines.push('')
+    lines.push('段边界来自连续稳定跟踪，可信；**主值只是能量最强的那一层，不一定等于谱面 BPM**——'
+      + '对照候选层挑。标注「同脉冲」的相邻段，差异可能只是拍层切换。')
+    lines.push('')
+    lines.push('| 起 | 止 | 时长 | 主值 | 该段的候选层 |')
+    lines.push('|---|---|---|---|---|')
+    for (const s of sections.slice(0, 12)) {
+      const cands = Array.isArray(s.candidates) && s.candidates.length > 0
+        ? s.candidates.slice(0, 4).map((c) => c.bpm + '(' + c.hitRate + ')').join('　')
+        : '—'
+      lines.push('| ' + mmss(s.startSec) + ' | ' + mmss(s.endSec) + ' | ' + s.durationSec + 's | '
+        + s.bpm + (s.samePulseAsPrev === true ? ' ⇄' : '') + ' | ' + cands + ' |')
+    }
+    if (sections.length > 12) {
+      lines.push('')
+      lines.push('（另有 ' + (sections.length - 12) + ' 段未列出，见结构化输出）')
+    }
+  }
+
   // 第一层：按绝对速度区间分档。
   //
   // 避免整段速度范围被藏掉：Seedbean 那首真值 1380 排第十三位，主候选是 2464，

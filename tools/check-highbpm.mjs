@@ -40,6 +40,24 @@ for (const item of cases) {
     .slice(0, 4)
     .map((c) => c.bpm + '@' + c.phaseConcentration)
     .join('  '))
+
+  const secs = result.tempo.sections || []
+  const mmss = (v) => Math.floor(v / 60) + ':' + String(Math.round(v % 60)).padStart(2, '0')
+  console.log('  分段 ' + secs.length + ' 段'
+    + (secs.length === 0 ? ''
+      : '：' + secs.slice(0, 8).map((s) => mmss(s.startSec) + '–' + mmss(s.endSec) + ' @' + s.bpm).join('  ')
+        + (secs.length > 8 ? ' …' : '')))
+  if (secs.length > 0) {
+    const covered = secs.reduce((a, s) => a + s.durationSec, 0)
+    console.log('  覆盖 ' + covered.toFixed(0) + ' 秒 / 共 ' + result.audio.durationSec + ' 秒（'
+      + ((covered / result.audio.durationSec) * 100).toFixed(0) + '%）')
+    // 逐段列出候选层，看「段边界可信、段内层不唯一」这条有没有体现出来
+    for (const s of secs.slice(0, 4)) {
+      const cands = (s.candidates || []).map((c) => '×' + c.relation + '=' + c.bpm + '(' + c.hitRate + ')').join(' ')
+      console.log('    ' + mmss(s.startSec) + '–' + mmss(s.endSec) + '  ' + cands
+        + (s.samePulseAsPrev ? '   [与上段同脉冲]' : ''))
+    }
+  }
   console.log('')
 }
 

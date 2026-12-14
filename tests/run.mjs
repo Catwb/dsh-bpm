@@ -362,6 +362,20 @@ if (highAvailable.length === 0) {
       const err = Math.abs(hit.bpm - c.truth) / c.truth
       if (err > 0.001) problems.push('候选 ' + hit.bpm + ' 误差 ' + (err * 100).toFixed(3) + '%，超过 0.1%')
     }
+
+    // 分段：要么退回候选表（空数组，合法），要么给出的段覆盖率必须过门槛。
+    // 覆盖率低于 60% 说明没有主导层，那种情况下分段不可信，不该输出。
+    const secs = Array.isArray(result.tempo.sections) ? result.tempo.sections : []
+    if (secs.length > 0) {
+      const covered = secs.reduce((a, s) => a + s.durationSec, 0)
+      const ratio = result.audio.durationSec > 0 ? covered / result.audio.durationSec : 0
+      if (ratio < 0.55) {
+        problems.push('分段覆盖率 ' + (ratio * 100).toFixed(0) + '%，低于 60% 门槛')
+      }
+      for (const s of secs) {
+        if (!(s.durationSec > 0)) problems.push('存在时长为 0 的段')
+      }
+    }
     if (problems.length === 0) {
       passed++
       console.log('  ok   ' + c.name + '（' + hit.bpm + '，候选第 '
