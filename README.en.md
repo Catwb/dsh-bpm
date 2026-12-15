@@ -14,7 +14,7 @@ An audio tempo and beat analysis plugin for DeepSeek Harness. It measures an aud
 - **Explainable Confidence Rating**: Combines main-tempo coverage, grid alignment ratio, and timing accuracy (`p85`) into a `high` / `medium` / `low` confidence assessment with explicit reasons — flagging uncertain signals instead of emitting false precision.
 - **Standalone Offline HTML Report**: Writes a single self-contained HTML file with embedded JSON data and interactive SVG charts (stepped tempo curve synced with audio waveform, window zoom/pan, raw sliding-window overlay, and ×2 toggle) requiring no network access.
 - **Optional Post-Hoc Chart Verification**: Accepts an existing `.adofai` chart to cross-check BPM relation and phase difference after analysis. Chart values never enter tempo or phase computation.
-- **High-BPM Engine** (`bpm_analyze_highbpm`): for tracks around 600–4500 BPM, where a beat is shorter than the regular engine's analysis frame and autocorrelation cannot separate it. Uses a 0.73 ms envelope hop and modulation-spectrum estimation; a 148-second track takes about 4 seconds. It returns a **candidate layer table** rather than one answer — see "High-BPM tracks" below.
+- **High-BPM Engine** (`bpm_analyze_highbpm`): for tracks around 600–4500 BPM, where a beat is shorter than the regular engine's analysis frame and autocorrelation cannot separate it. Uses a 0.73 ms envelope hop and modulation-spectrum estimation; a 148-second track takes about 4 seconds. It returns a **candidate layer table** rather than one answer and writes its own standalone HTML report (steady sections, candidate layers, and a coarse BPM range for a changing lead-in) — see "High-BPM tracks" below.
 
 ---
 
@@ -105,7 +105,7 @@ The reason: audio measures a **pulse frequency**, while a chart holds the **BPM 
 
 Across four test tracks (2021–2024) the correct layer was measured to **0.000%–0.022%**, but the top candidate was sometimes the ×2 layer (2023 ranked 5th, 2024 3rd). That is layer ambiguity, not loss of precision.
 
-**Steady tracks only.** A ramp needs section-by-section measurement: across a 15× sweep (130 → 2024) no single window length covers both ends, and the sliding curve was measured jumping between 100 and 3500.
+**Steady sections, and a changing lead-in.** The engine reports continuous steady sections, each with its own offset and candidate layers. When a track starts with a changing tempo (2021/2022 rise from 200 BPM to the target speed), a same-pulse-family fallback finds the steady body that follows and notes that the region outside it — especially the lead-in — is not confirmed steady. The accelerating lead-in cannot be resolved step by step; the HTML report shows it as a **coarse BPM range** (about 200 → 2022 for 2022), not as per-step tempo.
 
 ---
 

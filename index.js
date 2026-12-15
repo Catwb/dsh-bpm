@@ -18,6 +18,7 @@ import { analyzeTrack, DEFAULT_OPTIONS, resolveInputPath } from './lib/analyze.j
 import { analyzeHighBpm } from './lib/highbpm.js'
 import { probeTempo } from './lib/probe.js'
 import { renderReport } from './lib/report.js'
+import { renderHighBpmReport } from './lib/highbpm-report.js'
 import { readChart, describeRelation, compareWithChart, referenceBpmFor } from './lib/chart.js'
 import { SUPPORTED_LABEL } from './lib/decode.js'
 
@@ -200,6 +201,11 @@ export function buildHighBpmText(result) {
       + '–' + clock(scopedSteady.endSec) + '**（覆盖 ' + Math.round((result.tempo.sectionCoverage || 0) * 100) + '%）。')
     lines.push('> 开头约 ' + Math.round(scopedSteady.startSec) + ' 秒未被稳态段覆盖，可能含变速；'
       + '**BPM 与 offset 只对该稳态段有效**，不能从 0 秒起按这个速度铺满全曲。')
+    const leadIn = result.tempo.leadInRange
+    if (leadIn !== null && leadIn !== undefined && typeof leadIn.bpmLow === 'number') {
+      lines.push('> **开头 BPM 区间（粗测）**：约 ' + leadIn.bpmLow + ' → ' + leadIn.bpmHigh
+        + ' BPM —— 来自短时 onset 包络，只给区间、不是逐档速度。')
+    }
     lines.push('')
   }
   lines.push('- 分析参数：包络 hop ' + result.engine.envelopeHopMs + ' ms，帧 ' + result.engine.frameMs
@@ -306,6 +312,14 @@ export function buildHighBpmText(result) {
   if (timings !== null && timings !== undefined) {
     lines.push('')
     lines.push('耗时 ' + timings.totalMs + ' ms（解码 ' + timings.decodeMs + ' ms）')
+  }
+  const report = result.report
+  if (report !== null && report !== undefined && typeof report.path === 'string') {
+    lines.push('')
+    lines.push('HTML 报告：`' + report.path + '`')
+  } else if (typeof result.reportError === 'string' && result.reportError !== '') {
+    lines.push('')
+    lines.push('HTML 报告没有写成：' + result.reportError)
   }
   return lines.join('\n')
 }
@@ -910,13 +924,20 @@ export function apply(ctx, config) {
       + 'matches your chart, or supply a chart to the regular tool to cross-check. Also reports continuous '
       + 'steady stretches as tempo.sections: a steady track comes back with one section (or none, when no layer '
       + 'dominates), a compound track with several, and each section carries its own offset and candidate layers. '
-      + 'It does not judge whether a section is internally ramping. Does not write an HTML report.',
+      + 'It does not judge whether a section is internally ramping. Writes a standalone HTML report (default '
+      + '`<track name>-highbpm.html`) showing the steady sections, the candidate layers, and — when a leading '
+      + 'unsteady stretch is found — its coarse BPM range.',
     parameters: {
       type: 'object',
       properties: {
         path: {
           type: 'string',
           description: 'Audio file path, absolute or relative to the session working directory. ' + SUPPORTED_LABEL + ' only.',
+        },
+        out: {
+          type: 'string',
+          description: 'HTML report path, absolute or relative to the session working directory. '
+            + 'Defaults to `<track name>-highbpm.html` in the session working directory.',
         },
         windowSec: {
           type: 'number',
@@ -971,6 +992,26 @@ export function apply(ctx, config) {
               verdict: { type: 'string' },
               bpm: { type: 'number' },
               offsetMs: { type: 'number' },
+              sections: { type: 'array', items: { type: 'object' } },
+              sectionCoverage: { type: 'number' },
+              leadInRange: {
+                type: 'object',
+                properties: {
+                  bpmLow: { type: 'number' },
+                  bpmHigh: { type: 'number' },
+                  observedFromSec: { type: 'number' },
+                  evidenceCount: { type: 'integer' },
+                  fromSec: { type: 'number' },
+                  toSec: { type: 'number' },
+                  trend: {
+                    type: 'object',
+                    properties: {
+                      earlyMedian: { type: 'number' },
+                      lateMedian: { type: 'number' },
+                    },
+                  },
+                },
+              },
               candidates: {
                 type: 'array',
                 items: {
@@ -1006,6 +1047,14 @@ export function apply(ctx, config) {
               totalMs: { type: 'integer' },
             },
           },
+          report: {
+            type: 'object',
+            properties: {
+              path: { type: 'string' },
+              bytes: { type: 'integer' },
+            },
+          },
+          reportError: { type: 'string' },
         },
       },
       render: (_args, value) => [{ type: 'text', text: buildHighBpmText(value) }],
@@ -1026,9 +1075,33 @@ export function apply(ctx, config) {
         maxSeconds: typeof input.maxSeconds === 'number' ? input.maxSeconds : undefined,
       })
 
+      // HTML 报告与常规引擎同一套约定：默认写在会话目录、out 可指定路径；
+      // 写失败不能丢掉测量结果，错误写进 reportError。
+      let reportPath = null
+      let reportBytes = null
+      let reportError = null
+      try {
+        const baseDir = typeof sessionPath === 'string' && sessionPath !== '' ? sessionPath : process.cwd()
+        const defaultName = path.basename(result.file.name, path.extname(result.file.name)) + '-highbpm.html'
+        const target = typeof input.out === 'string' && input.out.trim() !== ''
+          ? resolveInputPath(input.out, baseDir)
+          : path.resolve(baseDir, defaultName)
+        const html = renderHighBpmReport(result, { generatedAt: new Date().toISOString() })
+        fs.mkdirSync(path.dirname(target), { recursive: true })
+        fs.writeFileSync(target, html, 'utf8')
+        reportPath = target
+        reportBytes = Buffer.byteLength(html, 'utf8')
+      } catch (error) {
+        reportError = String(error && error.message !== undefined ? error.message : error)
+      }
+
       // 曲线只对绘图有用，模型读它没有意义，省掉这些 token
       const { series, ...rest } = result
-      return rest
+      return {
+        ...rest,
+        report: reportPath === null ? {} : { path: reportPath, bytes: reportBytes },
+        ...(reportError !== null ? { reportError } : {}),
+      }
     },
   }), 'dsh-bpm: bpm_analyze_highbpm tool')
 

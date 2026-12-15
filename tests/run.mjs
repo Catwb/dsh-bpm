@@ -19,8 +19,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { analyzeTrack } from '../lib/analyze.js'
 import { analyzeHighBpm, trackPulseFamily } from '../lib/highbpm.js'
+import { estimateLeadInRange } from '../lib/leadin.js'
 import { probeTempo } from '../lib/probe.js'
 import { renderReport } from '../lib/report.js'
+import { renderHighBpmReport } from '../lib/highbpm-report.js'
 import { buildToolResult, buildHighBpmText } from '../index.js'
 import { collapseFalseRamps } from '../lib/dsp.js'
 
@@ -197,6 +199,50 @@ function makeMixed(name, steadyUntil = 40, total = 90, endBpm = 220) {
     failed++
     console.log('  FAIL 同脉冲族兜底跟踪')
     for (const p of problems) { console.log('       ' + p); failures.push('同脉冲族兜底跟踪：' + p) }
+  }
+}
+
+// ---------- 开头 BPM 区间粗估（纯函数）----------
+{
+  const problems = []
+  let seed = 12345
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed / 0x7fffffff) * 2 - 1 }
+  const clicks = (dur, bpmAt) => {
+    const x = new Float32Array(SR * dur)
+    let t = 1
+    while (t < dur - 0.1) {
+      const n = Math.round(0.012 * SR)
+      const s0 = Math.round(t * SR)
+      for (let i = 0; i < n && s0 + i < x.length; i++) {
+        const env = Math.exp(-i / (0.003 * SR))
+        x[s0 + i] += (Math.sin(2 * Math.PI * 880 * i / SR) * 0.6 + rnd() * 0.4) * env * 0.8
+      }
+      t += 60 / bpmAt(t, dur)
+    }
+    return x
+  }
+  const accel = clicks(14, (t, dur) => 200 + 800 * ((t - 1) / (dur - 1)))
+  const range = estimateLeadInRange(accel, SR, { endSec: 14, steadyBpm: 1000 })
+  if (range === null) problems.push('加速点击音应给出区间')
+  else {
+    if (range.bpmHigh !== 1000) problems.push('区间上限应为稳态速率 1000，实际 ' + range.bpmHigh)
+    if (!(range.bpmLow > 100 && range.bpmLow < 800)) problems.push('区间下限应在 100–800 之间，实际 ' + range.bpmLow)
+  }
+  seed = 7
+  const steady = clicks(10, () => 1000)
+  if (estimateLeadInRange(steady, SR, { endSec: 10, steadyBpm: 1000 }) !== null) {
+    problems.push('恒定 1000 BPM 点击音不应给出区间（走势门）')
+  }
+  if (estimateLeadInRange(new Float32Array(0), SR, { endSec: 10, steadyBpm: 1000 }) !== null) {
+    problems.push('空音频应返回 null')
+  }
+  if (problems.length === 0) {
+    passed++
+    console.log('  ok   开头 BPM 区间粗估（加速点击给出区间、恒速点击为 null）')
+  } else {
+    failed++
+    console.log('  FAIL 开头 BPM 区间粗估')
+    for (const p of problems) { console.log('       ' + p); failures.push('开头 BPM 区间粗估：' + p) }
   }
 }
 
@@ -460,12 +506,22 @@ const highCases = [
         return s && s.pulseFamilyMatch === true ? null : '稳态段应标为 pulseFamilyMatch（同脉冲族兜底）'
       },
       (r) => (r.tempo.sectionCoverage >= 0.6 ? null : '稳态段覆盖 ' + r.tempo.sectionCoverage + ' 应 ≥0.6'),
+      (r) => (r.tempo.leadInRange && Math.abs(r.tempo.leadInRange.bpmLow - 200) <= 20
+        ? null : '开头 BPM 区间下限应约 200，实际 ' + JSON.stringify(r.tempo.leadInRange)),
+      (r) => (r.tempo.leadInRange && Math.abs(r.tempo.leadInRange.bpmHigh - 2022) <= 3
+        ? null : '开头 BPM 区间上限应约 2022'),
       (r) => (r.chartReady && /开头|段外/.test(r.chartReady.note || '')
         ? null : 'chartReady.note 应说明段外/开头没有确认稳态，不能整曲套用'),
       (r) => {
         const text = buildHighBpmText(r)
         return text.includes('稳态段 BPM') && text.includes('整曲不能按单一速度处理')
           ? null : '文本报告应把头条标成稳态段，并保留「整曲不能按单一速度处理」的警告'
+      },
+      (r) => {
+        const html = renderHighBpmReport(r, { generatedAt: '2026-12-15T00:00:00.000Z' })
+        return html.includes('<!DOCTYPE html>') && html.includes('id="bpm-range"')
+          && html.includes('约 200') && html.includes('2022')
+          ? null : '高速 HTML 报告应包含开头 BPM 区间卡片（约 200 → 2022）'
       },
     ],
   },
@@ -519,6 +575,13 @@ if (highAvailable.length === 0) {
     for (const probe of c.probes || []) {
       const message = probe(result)
       if (message !== null) problems.push(message)
+    }
+    try {
+      const html = renderHighBpmReport(result, { generatedAt: new Date().toISOString() })
+      if (!html.startsWith('<!DOCTYPE html>') || !html.includes('</html>')) problems.push('高速 HTML 报告渲染不完整')
+      if (/undefined|NaN/.test(html.replace(/<style>[\s\S]*?<\/style>/, ''))) problems.push('高速 HTML 报告含 undefined/NaN')
+    } catch (error) {
+      problems.push('高速 HTML 报告渲染抛错：' + (error && error.message))
     }
     if (problems.length === 0) {
       passed++
