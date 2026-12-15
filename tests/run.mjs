@@ -21,7 +21,7 @@ import { analyzeTrack } from '../lib/analyze.js'
 import { analyzeHighBpm, trackPulseFamily } from '../lib/highbpm.js'
 import { probeTempo } from '../lib/probe.js'
 import { renderReport } from '../lib/report.js'
-import { buildToolResult } from '../index.js'
+import { buildToolResult, buildHighBpmText } from '../index.js'
 import { collapseFalseRamps } from '../lib/dsp.js'
 
 const SR = 44100
@@ -462,6 +462,11 @@ const highCases = [
       (r) => (r.tempo.sectionCoverage >= 0.6 ? null : '稳态段覆盖 ' + r.tempo.sectionCoverage + ' 应 ≥0.6'),
       (r) => (r.chartReady && /开头|段外/.test(r.chartReady.note || '')
         ? null : 'chartReady.note 应说明段外/开头没有确认稳态，不能整曲套用'),
+      (r) => {
+        const text = buildHighBpmText(r)
+        return text.includes('稳态段 BPM') && text.includes('整曲不能按单一速度处理')
+          ? null : '文本报告应把头条标成稳态段，并保留「整曲不能按单一速度处理」的警告'
+      },
     ],
   },
   { name: '高速 2023', file: '2023.mp3', truth: 2023 },

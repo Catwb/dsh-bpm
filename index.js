@@ -174,6 +174,7 @@ export function buildHighBpmText(result) {
   const ready = result.chartReady
   const secs = Array.isArray(result.tempo.sections) ? result.tempo.sections : []
   const isMulti = ready.mode === 'multi-tempo' && secs.length > 1
+  const scopedSteady = !isMulti && secs.length === 1 && secs[0].pulseFamilyMatch === true ? secs[0] : null
 
   lines.push('')
   if (isMulti) {
@@ -183,18 +184,23 @@ export function buildHighBpmText(result) {
       + Math.round((covered / result.audio.durationSec) * 100) + '%**')
     lines.push('')
     lines.push('- 每段的速度只对那一段有效；本工具不把多段合成为一个整曲 BPM')
+  } else if (scopedSteady !== null) {
+    lines.push('**稳态段 BPM ' + ready.bpm + '　offset ' + ready.offsetMs + ' ms**（'
+      + clock(scopedSteady.startSec) + '–' + clock(scopedSteady.endSec) + '）')
+    lines.push('')
+    lines.push('- 倍速读法：×2 = ' + ready.doubledBpm + '，÷2 = ' + ready.halvedBpm)
   } else {
     lines.push('**BPM ' + ready.bpm + '　offset ' + ready.offsetMs + ' ms**')
     lines.push('')
     lines.push('- 倍速读法：×2 = ' + ready.doubledBpm + '，÷2 = ' + ready.halvedBpm)
   }
-  if (!isMulti && secs.length === 1 && secs[0].pulseFamilyMatch === true) {
-    const steady = secs[0]
+  if (scopedSteady !== null) {
     lines.push('')
-    lines.push('> ⚠ **整曲不能按单一速度处理**：可确认的连续稳态段只有 **' + clock(steady.startSec)
-      + '–' + clock(steady.endSec) + '**（覆盖 ' + Math.round((result.tempo.sectionCoverage || 0) * 100) + '%）。')
-    lines.push('> 开头约 ' + Math.round(steady.startSec) + ' 秒未被稳态段覆盖，可能含变速；'
+    lines.push('> ⚠ **整曲不能按单一速度处理**：可确认的连续稳态段只有 **' + clock(scopedSteady.startSec)
+      + '–' + clock(scopedSteady.endSec) + '**（覆盖 ' + Math.round((result.tempo.sectionCoverage || 0) * 100) + '%）。')
+    lines.push('> 开头约 ' + Math.round(scopedSteady.startSec) + ' 秒未被稳态段覆盖，可能含变速；'
       + '**BPM 与 offset 只对该稳态段有效**，不能从 0 秒起按这个速度铺满全曲。')
+    lines.push('')
   }
   lines.push('- 分析参数：包络 hop ' + result.engine.envelopeHopMs + ' ms，帧 ' + result.engine.frameMs
     + ' ms，带通 ' + result.engine.bandHz[0] + '–' + result.engine.bandHz[1] + ' Hz')
