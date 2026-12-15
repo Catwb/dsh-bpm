@@ -188,6 +188,14 @@ export function buildHighBpmText(result) {
     lines.push('')
     lines.push('- 倍速读法：×2 = ' + ready.doubledBpm + '，÷2 = ' + ready.halvedBpm)
   }
+  if (!isMulti && secs.length === 1 && secs[0].pulseFamilyMatch === true) {
+    const steady = secs[0]
+    lines.push('')
+    lines.push('> ⚠ **整曲不能按单一速度处理**：可确认的连续稳态段只有 **' + clock(steady.startSec)
+      + '–' + clock(steady.endSec) + '**（覆盖 ' + Math.round((result.tempo.sectionCoverage || 0) * 100) + '%）。')
+    lines.push('> 开头约 ' + Math.round(steady.startSec) + ' 秒未被稳态段覆盖，可能含变速；'
+      + '**BPM 与 offset 只对该稳态段有效**，不能从 0 秒起按这个速度铺满全曲。')
+  }
   lines.push('- 分析参数：包络 hop ' + result.engine.envelopeHopMs + ' ms，帧 ' + result.engine.frameMs
     + ' ms，带通 ' + result.engine.bandHz[0] + '–' + result.engine.bandHz[1] + ' Hz')
   lines.push('- 检出峰 ' + result.engine.peakCount + ' 个（' + result.engine.peakDensityPerSec + ' 个/秒），时长 '

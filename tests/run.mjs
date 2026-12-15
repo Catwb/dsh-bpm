@@ -18,7 +18,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { analyzeTrack } from '../lib/analyze.js'
-import { analyzeHighBpm } from '../lib/highbpm.js'
+import { analyzeHighBpm, trackPulseFamily } from '../lib/highbpm.js'
 import { probeTempo } from '../lib/probe.js'
 import { renderReport } from '../lib/report.js'
 import { buildToolResult } from '../index.js'
@@ -161,6 +161,42 @@ function makeMixed(name, steadyUntil = 40, total = 90, endBpm = 220) {
     failed++
     console.log('  FAIL 假 ramp 折叠')
     for (const p of problems) { console.log('       ' + p); failures.push('假 ramp 折叠：' + p) }
+  }
+}
+
+// ---------- 同脉冲族兜底跟踪（纯函数）----------
+{
+  // 模拟带变速开头的高速曲：开头门控后无候选（未知），之后每窗的候选在
+  // 2022 / 4042（×2）/ 1011（÷2）之间换层，中间夹两秒反证候选（315）。
+  const times = []
+  const windows = []
+  for (let t = 4; t <= 149; t++) {
+    times.push(t)
+    if (t < 31) { windows.push([]); continue }
+    if (t === 100 || t === 101) { windows.push([{ bpm: 315, weight: 20 }]); continue }
+    const layer = t % 3 === 0 ? 4042.5 : (t % 3 === 1 ? 2021.2 : 1010.6)
+    windows.push([{ bpm: layer, weight: 50 }])
+  }
+  const problems = []
+  const run = trackPulseFamily(windows, times, 2021.95, { durationSec: 150 })
+  if (run === null) problems.push('应得到一条同脉冲族轨迹')
+  else {
+    if (times[run.a] !== 31) problems.push('轨迹起点应为 31s，实际 ' + times[run.a])
+    if (times[run.b] !== 149) problems.push('轨迹终点应为 149s，实际 ' + times[run.b])
+    if (run.hits !== 117) problems.push('命中窗数应为 117（119 个有效窗减 2 个反证窗），实际 ' + run.hits)
+  }
+  const short = trackPulseFamily(windows.slice(0, 50), times.slice(0, 50), 2021.95, { durationSec: 150 })
+  if (short !== null) problems.push('覆盖不足（<60%）时不应成立')
+  const none = trackPulseFamily(
+    windows.map((w, i) => (i < 27 ? [] : [{ bpm: 315, weight: 20 }])), times, 2021.95, { durationSec: 150 })
+  if (none !== null) problems.push('没有同族命中时不应成立')
+  if (problems.length === 0) {
+    passed++
+    console.log('  ok   同脉冲族兜底跟踪（换层命中、未知空窗、反证、覆盖门槛）')
+  } else {
+    failed++
+    console.log('  FAIL 同脉冲族兜底跟踪')
+    for (const p of problems) { console.log('       ' + p); failures.push('同脉冲族兜底跟踪：' + p) }
   }
 }
 
@@ -400,7 +436,34 @@ if (available.length === 0) {
 const highRoot = path.join(process.cwd(), '高速曲')
 const highCases = [
   { name: '高速 2021', file: '2021.mp3', truth: 2021 },
-  { name: '高速 2022', file: '2022.mp3', truth: 2022 },
+  {
+    name: '高速 2022',
+    file: '2022.mp3',
+    truth: 2022,
+    // 2022 不是整曲恒速：开头从 200 BPM 逐级升到 2022（约 0:23 完成），之后匀速。
+    // 严格分段覆盖不足，宽容兜底应找出「之后」的稳态段，并说明开头未被覆盖。
+    probes: [
+      (r) => {
+        const secs = Array.isArray(r.tempo.sections) ? r.tempo.sections : []
+        return secs.length === 1 ? null : '应为 1 个稳态段（开头变速、后面匀速），实际 ' + secs.length + ' 段'
+      },
+      (r) => {
+        const s = (r.tempo.sections || [])[0]
+        return s ? near(s.startSec, 31, 3, '稳态段起点（窗口中心）') : '缺少稳态段'
+      },
+      (r) => {
+        const s = (r.tempo.sections || [])[0]
+        return s ? near(s.bpm, 2022, 3, '稳态段 BPM') : '缺少稳态段'
+      },
+      (r) => {
+        const s = (r.tempo.sections || [])[0]
+        return s && s.pulseFamilyMatch === true ? null : '稳态段应标为 pulseFamilyMatch（同脉冲族兜底）'
+      },
+      (r) => (r.tempo.sectionCoverage >= 0.6 ? null : '稳态段覆盖 ' + r.tempo.sectionCoverage + ' 应 ≥0.6'),
+      (r) => (r.chartReady && /开头|段外/.test(r.chartReady.note || '')
+        ? null : 'chartReady.note 应说明段外/开头没有确认稳态，不能整曲套用'),
+    ],
+  },
   { name: '高速 2023', file: '2023.mp3', truth: 2023 },
   { name: '高速 Hello (BPM) 2024', file: 'ZCR223 - Hello (BPM) 2024.mp3', truth: 2024 },
 ]
@@ -447,6 +510,10 @@ if (highAvailable.length === 0) {
       for (const s of secs) {
         if (!(s.durationSec > 0)) problems.push('存在时长为 0 的段')
       }
+    }
+    for (const probe of c.probes || []) {
+      const message = probe(result)
+      if (message !== null) problems.push(message)
     }
     if (problems.length === 0) {
       passed++
