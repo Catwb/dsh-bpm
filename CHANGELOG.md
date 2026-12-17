@@ -4,6 +4,32 @@
 
 自 **1.0.0** 起，`bpm_analyze` 的参数与返回字段视为稳定契约：1.x 内只增不改、不删。
 
+## [1.7.8] — 2026-12-17
+
+### 变更（保精度提速，全部输出不变）
+
+- **常规引擎：STFT 幅值计算 `Math.hypot(a, b)` → `Math.sqrt(a*a + b*b)`**（`lib/dsp.js` `makeFFT`，1 处）。这里的幅值量级在 1e-3–1e3，`Math.hypot` 的溢出/下溢保护用不上，却占每帧 513 次调用。离线核级对照（同一份解码样本交替计时取中位）：`analyzeFull` 在 Sad Machine remix **3278 → 2514 ms**、Until Debut! **2415 → 1827 ms**、Cheerio! **1306 → 995 ms**（**1.30–1.32×**）；三首的 `env` / `wave` / `lowEnv` / `midEnv` / `highEnv` **maxDiff = 0**，`spec` **0 个字节不同**。
+
+- **高速引擎：周期精调 `refine` 搜索阶段只算相位向量**（`lib/highbpm.js` 新增 `phaseVector`）。搜索 241 个周期时只累加 `vectorR`，不再为每次试探分配并填充 360 桶直方图；胜出的周期再跑一次完整 `phaseStats` 取 `offsetSec` / `histogramShare`。同时把每峰一次的 `(t / period) % 1` 换成 `frac - Math.floor(frac)`（正数时截断即向下取整、减法精确，逐位等价）。核级对照（每首约 26–30 次 refine × 241 步）：Hello 2022 **3503 → 2704 ms**、2021 **3515 → 2719 ms**、2024 **4010 → 3178 ms**（**1.26–1.30×**）；三首的 `period` / `vectorR` / `offsetSec` 逐位一致。试验记录：只拆直方图一项仅 1.04–1.07×，主要收益来自去掉浮点取模。
+
+### 性能（整进程端到端，同机交替 A/B）
+
+每轮为全新 node 进程，含启动、解码、分析、渲染并写 HTML；交替 4 轮取中位，跑测时机器有后台负载，**只能同轮对比，不要与旧表的绝对值相减**。
+
+| 曲目 | 1.7.7 | 1.7.8 | 省时 | 提速 |
+|---|---:|---:|---:|---:|
+| Sad Machine remix | 4359 ms | 3553 ms | −806 ms | 1.23× |
+| Cheerio! (.ogg) | 2403 ms | 2103 ms | −300 ms | 1.14× |
+| Until Debut! (.ogg) | 4832 ms | 4221 ms | −611 ms | 1.15× |
+| Hello (BPM) 2022 | 5227 ms | 4310 ms | −917 ms | 1.21× |
+| Hello (BPM) 2024 | 6939 ms | 5203 ms | −1736 ms | 1.33× |
+| Hello (BPM) 2021 | 5449 ms | 4163 ms | −1286 ms | 1.31× |
+
+### 精度与测试
+
+- 六首曲目去掉 `timings` 后的整份结果 JSON，原版 / 提速版 / 各轮之间 sha256 全部一致；HTML 逐行 diff 仅剩“处理耗时 / 阶段耗时 / 耗时”三处数字，抹掉计时后 0 行差异。回归 19/19 通过，`tools/check-schema.mjs` OK；`bpm_analyze` / `bpm_analyze_highbpm` / `bpm_probe` 的 BPM、offset、p85、置信度与候选排序均不变。
+- 未纳入本版：`phaseStats` 三角函数改 65536 点查表 + 线性插值（微基准 vectorR 差约 1e-13，单次调用可再快约 2.8×，但需先做完 12 首离线语料与高速全候选的回归才考虑）。
+
 ## [1.7.7] — 2026-12-17
 
 ### 变更
