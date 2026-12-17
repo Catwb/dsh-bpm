@@ -17,14 +17,14 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { analyzeTrack } from '../lib/analyze.js'
+import { analyzeTrack, kickLayerGuard } from '../lib/analyze.js'
 import { analyzeHighBpm, trackPulseFamily } from '../lib/highbpm.js'
 import { estimateLeadInRange } from '../lib/leadin.js'
 import { probeTempo } from '../lib/probe.js'
 import { renderReport } from '../lib/report.js'
 import { renderHighBpmReport } from '../lib/highbpm-report.js'
 import { buildToolResult, buildHighBpmText } from '../index.js'
-import { collapseFalseRamps } from '../lib/dsp.js'
+import { collapseFalseRamps, kickPeriodicity } from '../lib/dsp.js'
 
 const SR = 44100
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-bpm-test-'))
@@ -243,6 +243,58 @@ function makeMixed(name, steadyUntil = 40, total = 90, endBpm = 220) {
     failed++
     console.log('  FAIL 开头 BPM 区间粗估')
     for (const p of problems) { console.log('       ' + p); failures.push('开头 BPM 区间粗估：' + p) }
+  }
+}
+
+// ---------- 4:3 / 3:2 拍层的底鼓周期守卫（纯函数）----------
+{
+  const problems = []
+  const hopHz = 120
+  const N = hopHz * 20
+  const pules = (bpm) => {
+    const env = new Float32Array(N)
+    for (let t = 0.1; t < 19.9; t += 60 / bpm) {
+      const i = Math.round(t * hopHz)
+      for (let d = -1; d <= 1; d++) if (i + d >= 0 && i + d < N) env[i + d] += d === 0 ? 1 : 0.4
+    }
+    return env
+  }
+  const at120 = pules(120)
+  const at160 = pules(160)
+  if (!(kickPeriodicity(at120, hopHz, 120).ac1 > 0.5)) problems.push('120 BPM 周期底鼓的 1 拍自相关应 >0.5')
+  if (!(kickPeriodicity(at120, hopHz, 120).ac1 > kickPeriodicity(at120, hopHz, 160).ac1 * 1.25)) {
+    problems.push('120 BPM 底鼓在 120 的自相关应显著高于 160')
+  }
+  const options = [
+    { relation: 'main', bpm: 120, alignmentRatio: 5.8 },
+    { relation: '4:3', bpm: 160, alignmentRatio: 6.0 },
+    { relation: '3:2', bpm: 180, alignmentRatio: 4.0 },
+  ]
+  // 高拍层 4:3 只领先 3%：底鼓在 120，应改推 main 120。
+  const guard = kickLayerGuard(options[1], options, { lowEnv: at120 }, hopHz)
+  if (guard === null || guard.switched !== true || guard.layer !== options[0]) {
+    problems.push('4:3 领先不大且底鼓支持 120 时应切换到 main 120，实际 ' + JSON.stringify(guard && { switched: guard.switched, bpm: guard.layer && guard.layer.bpm }))
+  }
+  // 底鼓确实在 160：保持 4:3。
+  const keep = kickLayerGuard(options[1], options, { lowEnv: at160 }, hopHz)
+  if (keep === null || keep.switched !== false || keep.layer !== options[1]) problems.push('底鼓支持 160 时应保持 4:3 高拍层')
+  // 对齐优势 >20%：不介入。
+  const wide = [{ relation: 'main', bpm: 120, alignmentRatio: 4.0 }, { relation: '4:3', bpm: 160, alignmentRatio: 6.0 }]
+  if (kickLayerGuard(wide[1], wide, { lowEnv: at120 }, hopHz) !== null) problems.push('高拍层对齐优势 >20% 时不应介入')
+  // 3:2 高拍层：伙伴 = ×2/3 = 120，底鼓在 120 时切换。
+  const guard32 = kickLayerGuard(options[2], options, { lowEnv: at120 }, hopHz)
+  if (guard32 === null || guard32.switched !== true || guard32.layer !== options[0]) problems.push('3:2 领先不大且底鼓支持 120 时应切换到 main 120')
+  // 主层不是 4:3 / 3:2：不介入。
+  if (kickLayerGuard(options[0], options, { lowEnv: at160 }, hopHz) !== null) problems.push('主层为 main 时不应介入')
+  // 没有低频包络：不介入。
+  if (kickLayerGuard(options[1], options, null, hopHz) !== null) problems.push('没有低频包络时应返回 null')
+  if (problems.length === 0) {
+    passed++
+    console.log('  ok   底鼓周期守卫（4:3 / 3:2 切换、保持、领先 >20% 不介入）')
+  } else {
+    failed++
+    console.log('  FAIL 底鼓周期守卫')
+    for (const p of problems) { console.log('       ' + p); failures.push('底鼓周期守卫：' + p) }
   }
 }
 

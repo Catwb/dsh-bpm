@@ -467,6 +467,14 @@ export function buildReportText(analysis, reportPath, chartCheck, reportError) {
     lines.push('')
     lines.push('- ' + ready.doubleTimeHint.note)
   }
+  const kickGuard = ready !== null && ready !== undefined ? ready.kickGuard : null
+  if (kickGuard !== null && kickGuard !== undefined && kickGuard.switched === true) {
+    lines.push('')
+    lines.push('- 拍层校正（低频底鼓周期）：' + kickGuard.fromBpm + ' BPM（' + kickGuard.relation
+      + '）对齐略优，但底鼓 1 拍自相关在 ' + kickGuard.partnerBpm + ' BPM 上为 ' + kickGuard.partnerKick.ac1
+      + '（对方 ' + kickGuard.fromKick.ac1 + '），1/2/4 拍均值 ' + kickGuard.partnerKick.mean + ' vs '
+      + kickGuard.fromKick.mean + '；改推 ' + kickGuard.partnerBpm + ' BPM。')
+  }
 
   // A steady track does not need a six-row table whose every row carries the same
   // number: that is noise shaped like evidence. It collapses to one line.
@@ -852,6 +860,18 @@ export function apply(ctx, config) {
                   range: { type: 'array', items: { type: 'number' } },
                   alreadyRecommended: { type: 'boolean' },
                   note: { type: 'string' },
+                },
+              },
+              kickGuard: {
+                type: 'object',
+                properties: {
+                  relation: { type: 'string' },
+                  fromBpm: { type: 'number' },
+                  partnerBpm: { type: 'number' },
+                  partnerRelation: { type: 'string' },
+                  fromKick: { type: 'object' },
+                  partnerKick: { type: 'object' },
+                  switched: { type: 'boolean' },
                 },
               },
             },
