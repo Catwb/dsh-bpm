@@ -24,8 +24,8 @@ Calling `bpm_analyze` returns a structured summary and writes an interactive HTM
 
 ```markdown
 ## Assertive _ Kasane Teto - Until Debut! (feat_ Kasane Teto).ogg
-**175** · offset **103 ms** · 第一个音 93 ms
-判定：同速（有拍感变体） · 置信度 **高** · p85 5.1 ms · 5:23 / ogg
+**175** · offset **102 ms** · 第一个音 93 ms
+判定：同速（有拍感变体） · 置信度 **高** · p85 3.2 ms · 5:23 / ogg
 
 | BPM | 关系 | offset | 首个音偏差 | 对齐 |
 |---|---|---|---|---|
@@ -111,7 +111,7 @@ Across four test tracks (2021–2024) the correct layer was measured to **0.000%
 
 ## Known Limitations
 
-- **Supported Formats**: Decodes `.ogg`, `.oga`, `.wav`, and `.mp3`. The mp3 path is lossy at the source, so transient detail is already reduced: measured on the same track, BPM and offset matched the lossless copy exactly while the hit-deviation p85 rose slightly (Cheerio!: 21.7 ms lossless, 22.1 ms mp3). Prefer `.wav` when you have it.
+- **Supported Formats**: Decodes `.ogg`, `.oga`, `.wav`, and `.mp3`. The mp3 path is lossy at the source, so transient detail is already reduced: measured on the same track, BPM and offset matched the lossless copy exactly while the hit-deviation p85 rose slightly (Cheerio!: 7.6 ms ogg, 8.4 ms mp3). Prefer `.wav` when you have it.
 - **Minimum Segment Duration**: Only tempo segments lasting `≥ 15 seconds` and spanning `≥ 4 analysis windows` are retained; shorter fluctuations are filtered out to prevent false positives.
 - **Gradual Tempo Changes**: *Accelerando* / *ritardando* are reported as a continuous drift with a start tempo, end tempo, and rate of change, but **no single usable BPM** — such a track has none. Detection relies on how well the curve fits a straight line (R²); step changes fit poorly and are not misreported as drifts.
 - **Fast Drift**: The default 12-second window is coarse for drifts of roughly +1 BPM per second, so it is re-measured at 6 seconds when a sustained drift is detected, then robustly fitted (Theil-Sen) on the middle section and extrapolated to both ends. Known case `BPM = BPM + 1` (100 → 300) resolves to **100.5 → 297.2**, with a rate error of 0.1%. Extrapolated values still depend on which pulse layer is chosen; the absolute scale needs human calibration.

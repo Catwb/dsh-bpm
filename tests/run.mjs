@@ -480,8 +480,8 @@ const realCases = [
     file: 'Assertive _ Kasane Teto - Until Debut! (feat_ Kasane Teto).ogg',
     probes: [
       (r) => near(r.chartReady.bpm, 175, 0.5, '推荐 BPM'),
-      (r) => near(r.chartReady.offsetMs, 103, 6, 'offset'),
-      (r) => near(r.phase.hitQuality.allBands.p85Ms, 5.1, 2, 'p85'),
+      (r) => near(r.chartReady.offsetMs, 102, 4, 'offset'),
+      (r) => near(r.phase.hitQuality.allBands.p85Ms, 3.2, 1.2, 'p85（打击乐优先相位包络）'),
       (r) => (r.chartReady.doubleTimeHint === undefined || r.chartReady.doubleTimeHint === null
         ? '缺少常用倍频提示'
         : near(r.chartReady.doubleTimeHint.bpm, 175.06, 1, '常用倍频 bpm')),
@@ -495,6 +495,7 @@ const realCases = [
     probes: [
       (r) => near(r.chartReady.bpm, 128, 1, '推荐 BPM'),
       (r) => (r.confidence.level === 'high' ? null : '置信度应为 high'),
+      (r) => near(r.phase.hitQuality.allBands.p85Ms, 7.6, 1.5, 'p85（打击乐优先相位包络）'),
       (r) => (r.chartReady.doubleTimeHint === undefined
         ? null : '128 BPM 的 ×2 = 256 不在 120–190，不应有倍频提示'),
     ],
